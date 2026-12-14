@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -40,6 +40,12 @@ export default function SharesPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const sharesRef = useRef<Share[]>([]);
+  const refreshingRef = useRef(false);
+
+  useEffect(() => {
+    sharesRef.current = shares;
+  }, [shares]);
 
   async function loadShares() {
     const { data: auth } = await supabase.auth.getUser();
@@ -65,41 +71,87 @@ export default function SharesPage() {
   }
 
   async function refreshPrices() {
-    const { data: auth } = await supabase.auth.getUser();
+    if (refreshingRef.current || sharesRef.current.length === 0) return;
 
-    if (!auth.user || shares.length === 0) return;
+    refreshingRef.current = true;
 
-    for (const share of shares) {
-      try {
-        const response = await fetch(
-          `/api/shares?company=${encodeURIComponent(
-            share.symbol || share.company_name
-          )}`,
-          { cache: "no-store" }
-        );
-
-        const stock = await response.json();
-
-        if (!response.ok) continue;
-
-        await supabase
-          .from("share_holdings")
-          .update({
-            company_name: stock.company,
-            symbol: stock.symbol,
-            exchange: stock.exchange,
-            current_price: stock.current_price,
-            price_updated_at: stock.price_updated_at,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", share.id)
-          .eq("user_id", auth.user.id);
-      } catch (error) {
-        console.error("Price refresh failed:", error);
+    try {
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) {
+        router.push("/login");
+        return;
       }
-    }
 
-    await loadShares();
+      const holdings = [...sharesRef.current];
+
+      await Promise.all(
+        holdings.map(async (share) => {
+          try {
+            const response = await fetch(
+              `/api/shares?company=${encodeURIComponent(
+                share.symbol || share.company_name
+              )}`,
+              { cache: "no-store" }
+            );
+
+            const stock = (await response.json()) as StockInfo & {
+              error?: string;
+            };
+
+            if (!response.ok || !Number.isFinite(Number(stock.current_price))) {
+              console.error(
+                `Could not refresh ${share.company_name}:`,
+                stock.error || "Invalid price response"
+              );
+              return;
+            }
+
+            const updatedAt = stock.price_updated_at || new Date().toISOString();
+
+            const { error: updateError } = await supabase
+              .from("share_holdings")
+              .update({
+                company_name: stock.company,
+                symbol: stock.symbol,
+                exchange: stock.exchange,
+                current_price: Number(stock.current_price),
+                price_updated_at: updatedAt,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", share.id)
+              .eq("user_id", auth.user.id);
+
+            if (updateError) {
+              console.error(
+                `Could not save price for ${share.company_name}:`,
+                updateError.message
+              );
+              return;
+            }
+
+            // Update the visible page immediately; totals and P/L recalculate from state.
+            setShares((current) =>
+              current.map((item) =>
+                item.id === share.id
+                  ? {
+                      ...item,
+                      company_name: stock.company,
+                      symbol: stock.symbol,
+                      exchange: stock.exchange,
+                      current_price: Number(stock.current_price),
+                      price_updated_at: updatedAt,
+                    }
+                  : item
+              )
+            );
+          } catch (error) {
+            console.error(`Price refresh failed for ${share.company_name}:`, error);
+          }
+        })
+      );
+    } finally {
+      refreshingRef.current = false;
+    }
   }
 
   useEffect(() => {
@@ -107,14 +159,14 @@ export default function SharesPage() {
   }, []);
 
   useEffect(() => {
-    if (shares.length === 0) return;
-
     const interval = setInterval(() => {
-      refreshPrices();
-    }, 50000);
+      if (document.visibilityState === "visible") {
+        void refreshPrices();
+      }
+    }, 15000);
 
     return () => clearInterval(interval);
-  }, [shares]);
+  }, []);
 
   function resetForm() {
     setCompany("");
@@ -625,9 +677,10 @@ export default function SharesPage() {
         </section>
 
         <p className="text-xs text-slate-400">
-          Market prices are fetched from an unofficial data source for
-          prototype testing. Prices may be delayed. Automatic scheduled
-          daily refresh and commercial data permissions are not yet configured.
+          Prices are checked every 15 seconds while this page is open and visible.
+          Market data comes from an unofficial source and may be delayed; this is
+          not guaranteed real-time exchange data. Background refresh while the
+          page is closed is not configured.
         </p>
       </div>
     </main>
