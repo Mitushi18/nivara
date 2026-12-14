@@ -55,6 +55,14 @@ type IncomeRecord = {
   is_active: boolean;
 };
 
+type ShareHolding = {
+  id: string;
+  company_name: string;
+  symbol: string | null;
+  quantity: number;
+  current_price: number;
+  average_buy_price: number;
+};
 export default function DashboardPage() {
   const router = useRouter();
   const supabase = createClient();
@@ -64,6 +72,7 @@ export default function DashboardPage() {
   const [liabilities, setLiabilities] = useState<Liability[]>([]);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [incomeRecords, setIncomeRecords] = useState<IncomeRecord[]>([]);
+  const [shareHoldings, setShareHoldings] = useState<ShareHolding[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
@@ -86,6 +95,7 @@ export default function DashboardPage() {
       bankAccountsResult,
       liabilitiesResult,
       incomeResult,
+      sharesResult,
     ] = await Promise.all([
       supabase
         .from("assets")
@@ -108,6 +118,11 @@ export default function DashboardPage() {
       supabase
         .from("income_sources")
         .select("id, source_name, amount, frequency, is_active")
+        .eq("user_id", user.id),
+
+      supabase
+        .from("share_holdings")
+        .select("id, company_name, symbol, quantity, current_price, average_buy_price")
         .eq("user_id", user.id),
     ]);
 
@@ -135,15 +150,31 @@ export default function DashboardPage() {
       return;
     }
 
+    if (sharesResult.error) {
+      setErrorMessage(sharesResult.error.message);
+      setLoading(false);
+      return;
+    }
+
     const loadedAssets = (assetsResult.data || []) as Asset[];
     const loadedBankAccounts = (bankAccountsResult.data || []) as BankAccount[];
     const loadedLiabilities = (liabilitiesResult.data || []) as Liability[];
     const loadedIncome = (incomeResult.data || []) as IncomeRecord[];
+    const loadedShares = (sharesResult.data || []) as ShareHolding[];
 
     setAssets(loadedAssets);
     setBankAccounts(loadedBankAccounts);
     setLiabilities(loadedLiabilities);
     setIncomeRecords(loadedIncome);
+    setShareHoldings(loadedShares);
+
+    const totalSharesValue = loadedShares.reduce(
+      (total, share) =>
+        total +
+        Number(share.quantity || 0) *
+          Number(share.current_price || 0),
+      0
+    );
 
     const totalAssets =
       loadedAssets.reduce(
@@ -153,10 +184,12 @@ export default function DashboardPage() {
       loadedBankAccounts.reduce(
         (total, account) => total + Number(account.balance || 0),
         0
-      );
+      ) +
+      totalSharesValue;
 
     const totalLiabilities = loadedLiabilities.reduce(
-      (total, liability) => total + Number(liability.value || 0),
+      (total, liability) =>
+        total + Number(liability.value || 0),
       0
     );
 
@@ -170,13 +203,20 @@ export default function DashboardPage() {
     const endOfDay = new Date(today);
     endOfDay.setHours(23, 59, 59, 999);
 
-    const { data: existingSnapshot } = await supabase
-      .from("net_worth_snapshots")
-      .select("id")
-      .eq("user_id", user.id)
-      .gte("created_at", startOfDay.toISOString())
-      .lte("created_at", endOfDay.toISOString())
-      .limit(1);
+    const { data: existingSnapshot, error: existingError } =
+      await supabase
+        .from("net_worth_snapshots")
+        .select("id")
+        .eq("user_id", user.id)
+        .gte("created_at", startOfDay.toISOString())
+        .lte("created_at", endOfDay.toISOString())
+        .limit(1);
+
+    if (existingError) {
+      setErrorMessage(existingError.message);
+      setLoading(false);
+      return;
+    }
 
     if (!existingSnapshot || existingSnapshot.length === 0) {
       const { error: insertError } = await supabase
@@ -300,6 +340,40 @@ export default function DashboardPage() {
     );
   }
 
+  const sharesWithPurchasePrice = shareHoldings.filter(
+    (share) => Number(share.average_buy_price) > 0
+  );
+
+  const totalShareInvestmentCost = sharesWithPurchasePrice.reduce(
+    (total, share) =>
+      total +
+      Number(share.quantity) * Number(share.average_buy_price),
+    0
+  );
+
+  const knownSharesCurrentValue = sharesWithPurchasePrice.reduce(
+    (total, share) =>
+      total +
+      Number(share.quantity) * Number(share.current_price || 0),
+    0
+  );
+
+  const totalShareProfitLoss =
+    knownSharesCurrentValue - totalShareInvestmentCost;
+
+  const shareProfitLossPercentage =
+    totalShareInvestmentCost > 0
+      ? (totalShareProfitLoss / totalShareInvestmentCost) * 100
+      : 0;
+
+  const totalSharesValue = shareHoldings.reduce(
+    (total, share) =>
+      total +
+      Number(share.quantity || 0) *
+        Number(share.current_price || 0),
+    0
+  );
+
   const totalAssets =
     assets.reduce(
       (total, asset) => total + Number(asset.value || 0),
@@ -308,10 +382,12 @@ export default function DashboardPage() {
     bankAccounts.reduce(
       (total, account) => total + Number(account.balance || 0),
       0
-    );
+    ) +
+    totalSharesValue;
 
   const totalLiabilities = liabilities.reduce(
-    (total, liability) => total + Number(liability.value || 0),
+    (total, liability) =>
+      total + Number(liability.value || 0),
     0
   );
 
@@ -376,6 +452,13 @@ export default function DashboardPage() {
               className="text-sm text-gray-600 hover:text-[#26352b]"
             >
               Bank Accounts
+            </Link>
+
+            <Link
+              href="/shares"
+              className="text-sm text-gray-600 hover:text-[#26352b]"
+            >
+              Shares
             </Link>
 
             <Link
@@ -471,7 +554,7 @@ export default function DashboardPage() {
               </h2>
 
               <p className="mt-3 text-sm text-white/70">
-                Updated from your recorded assets and liabilities
+                Includes your recorded assets, shares and liabilities
               </p>
             </div>
 
@@ -488,6 +571,13 @@ export default function DashboardPage() {
                 className="rounded-xl bg-white/10 px-4 py-3 text-center text-sm font-semibold hover:bg-white/20"
               >
                 + Bank Account
+              </Link>
+
+              <Link
+                href="/shares"
+                className="rounded-xl bg-white/10 px-4 py-3 text-center text-sm font-semibold hover:bg-white/20"
+              >
+                + Add Shares
               </Link>
 
               <Link
@@ -520,9 +610,11 @@ export default function DashboardPage() {
             </p>
 
             <p className="mt-2 text-xs text-gray-500">
-              {assets.length + bankAccounts.length} recorded items
+              {assets.length + bankAccounts.length + shareHoldings.length} recorded items
             </p>
           </div>
+
+
 
           <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
             <p className="text-sm text-gray-500">
@@ -539,24 +631,59 @@ export default function DashboardPage() {
           </div>
 
           <div className="rounded-2xl border border-[#dce8de] bg-[#eef5ef] p-6 shadow-sm">
-            <p className="text-sm text-gray-600">
-              Financial Position
-            </p>
+  <p className="text-sm text-gray-600">
+    Shares Portfolio
+  </p>
 
-            <p className="mt-2 text-2xl font-bold text-[#315c3b]">
-              {totalAssets > 0
-                ? `${(
-                    ((totalAssets - totalLiabilities) /
-                      totalAssets) *
-                    100
-                  ).toFixed(1)}%`
-                : "0%"}
-            </p>
+  <p className="mt-2 text-2xl font-bold text-[#315c3b]">
+    {formatCurrency(totalSharesValue)}
+  </p>
 
-            <p className="mt-2 text-xs text-gray-600">
-              Net worth as a percentage of assets
-            </p>
-          </div>
+  <p className="mt-2 text-xs text-gray-600">
+    Investment Cost: {formatCurrency(totalShareInvestmentCost)}
+  </p>
+
+  <p className="mt-3 text-sm font-semibold text-gray-700">
+    Profit / Loss
+  </p>
+
+  {totalShareInvestmentCost > 0 ? (
+    <>
+      <p className={`mt-1 text-lg font-bold ${
+        totalShareProfitLoss >= 0
+          ? "text-green-700"
+          : "text-red-600"
+      }`}>
+        {totalShareProfitLoss >= 0 ? "+" : ""}
+        {formatCurrency(totalShareProfitLoss)}
+      </p>
+
+      <p className={`text-sm font-semibold ${
+        totalShareProfitLoss >= 0
+          ? "text-green-700"
+          : "text-red-600"
+      }`}>
+        {shareProfitLossPercentage >= 0 ? "+" : ""}
+        {shareProfitLossPercentage.toFixed(2)}%
+      </p>
+    </>
+  ) : (
+    <p className="mt-1 text-xs text-gray-500">
+      Enter purchase prices in Shares Tracker.
+    </p>
+  )}
+
+  <p className="mt-2 text-xs text-gray-600">
+    {shareHoldings.length} stock holdings
+  </p>
+
+  <Link
+    href="/shares"
+    className="mt-3 inline-block text-sm font-semibold text-[#5d8a68] hover:underline"
+  >
+    Manage Shares →
+  </Link>
+</div>
 
           <div className="rounded-2xl border border-[#dce8de] bg-white p-6 shadow-sm">
             <p className="text-sm text-gray-500">
@@ -652,7 +779,7 @@ export default function DashboardPage() {
             Quick Actions
           </h2>
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <Link
               href="/assets"
               className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
@@ -676,6 +803,19 @@ export default function DashboardPage() {
 
               <p className="mt-2 text-sm text-gray-500">
                 Record your bank balances securely.
+              </p>
+            </Link>
+
+            <Link
+              href="/shares"
+              className="rounded-2xl border border-[#dce8de] bg-[#eef5ef] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <p className="text-lg font-bold text-[#315c3b]">
+                Shares Tracker
+              </p>
+
+              <p className="mt-2 text-sm text-gray-600">
+                Track Indian stocks and their latest available values.
               </p>
             </Link>
 
