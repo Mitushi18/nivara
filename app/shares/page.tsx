@@ -111,7 +111,7 @@ export default function SharesPage() {
 
     const interval = setInterval(() => {
       refreshPrices();
-    }, 60000);
+    }, 50000);
 
     return () => clearInterval(interval);
   }, [shares]);

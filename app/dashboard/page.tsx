@@ -77,8 +77,8 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
 
-  const loadDashboard = async () => {
-    setLoading(true);
+  const loadDashboard = async (backgroundRefresh = false) => {
+    if (!backgroundRefresh) setLoading(true);
     setErrorMessage("");
 
     const {
@@ -155,12 +155,62 @@ export default function DashboardPage() {
       setLoading(false);
       return;
     }
-
+    
     const loadedAssets = (assetsResult.data || []) as Asset[];
     const loadedBankAccounts = (bankAccountsResult.data || []) as BankAccount[];
     const loadedLiabilities = (liabilitiesResult.data || []) as Liability[];
     const loadedIncome = (incomeResult.data || []) as IncomeRecord[];
-    const loadedShares = (sharesResult.data || []) as ShareHolding[];
+    const savedShares = (sharesResult.data || []) as ShareHolding[];
+
+    // Fetch the latest available price for each saved Indian stock.
+    // If a price lookup fails, keep the last successfully saved price.
+    const loadedShares = await Promise.all(
+      savedShares.map(async (share) => {
+        try {
+          const response = await fetch(
+            `/api/shares?company=${encodeURIComponent(share.company_name)}`,
+            { cache: "no-store" }
+          );
+
+          if (!response.ok) return share;
+
+          const priceData = await response.json();
+          const newPrice = Number(priceData.current_price);
+
+          if (!Number.isFinite(newPrice) || newPrice <= 0) {
+            return share;
+          }
+
+          const { error: priceSaveError } = await supabase
+            .from("share_holdings")
+            .update({
+              current_price: newPrice,
+              price_updated_at: priceData.price_updated_at,
+            })
+            .eq("id", share.id)
+            .eq("user_id", user.id);
+
+          if (priceSaveError) {
+            console.error(
+              `Could not save refreshed price for ${share.company_name}:`,
+              priceSaveError
+            );
+            return share;
+          }
+
+          return {
+            ...share,
+            current_price: newPrice,
+          };
+        } catch (priceError) {
+          console.error(
+            `Could not refresh price for ${share.company_name}:`,
+            priceError
+          );
+          return share;
+        }
+      })
+    );
 
     setAssets(loadedAssets);
     setBankAccounts(loadedBankAccounts);
@@ -253,8 +303,13 @@ export default function DashboardPage() {
 
   useEffect(() => {
     loadDashboard();
-  }, []);
 
+    const interval = setInterval(() => {
+      loadDashboard(true);
+    }, 15000);
+
+    return () => clearInterval(interval);
+  }, []);
   const handleDeleteAsset = async (id: string) => {
     const confirmed = window.confirm(
       "Are you sure you want to delete this asset?"
