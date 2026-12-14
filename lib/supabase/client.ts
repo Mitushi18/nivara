@@ -2,14 +2,15 @@
 import { createBrowserClient } from "@supabase/ssr";
 
 export function createClient() {
-  const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
-  const supabaseUrl = rawUrl
-    .replace(/\/rest\/v1\/?$/, "")
-    .replace(/\/$/, "");
+  if (!rawUrl) {
+    throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL");
+  }
 
-  console.log("NIVARA RAW URL:", rawUrl);
-  console.log("NIVARA FINAL URL:", supabaseUrl);
+  // Keep only the Supabase project origin.
+  // This removes accidental paths such as /rest/v1.
+  const supabaseUrl = new URL(rawUrl).origin;
 
   return createBrowserClient(
     supabaseUrl,

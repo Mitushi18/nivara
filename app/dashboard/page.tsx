@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -46,6 +47,14 @@ type Snapshot = {
   total_liabilities: number;
 };
 
+type IncomeRecord = {
+  id: string;
+  source_name: string;
+  amount: number;
+  frequency: string;
+  is_active: boolean;
+};
+
 export default function DashboardPage() {
   const router = useRouter();
   const supabase = createClient();
@@ -54,6 +63,7 @@ export default function DashboardPage() {
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [liabilities, setLiabilities] = useState<Liability[]>([]);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const [incomeRecords, setIncomeRecords] = useState<IncomeRecord[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
@@ -75,6 +85,7 @@ export default function DashboardPage() {
       assetsResult,
       bankAccountsResult,
       liabilitiesResult,
+      incomeResult,
     ] = await Promise.all([
       supabase
         .from("assets")
@@ -93,6 +104,11 @@ export default function DashboardPage() {
         .select("*")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false }),
+
+      supabase
+        .from("income_sources")
+        .select("id, source_name, amount, frequency, is_active")
+        .eq("user_id", user.id),
     ]);
 
     if (assetsResult.error) {
@@ -113,15 +129,21 @@ export default function DashboardPage() {
       return;
     }
 
+    if (incomeResult.error) {
+      setErrorMessage(incomeResult.error.message);
+      setLoading(false);
+      return;
+    }
+
     const loadedAssets = (assetsResult.data || []) as Asset[];
-    const loadedBankAccounts = (bankAccountsResult.data ||
-      []) as BankAccount[];
-    const loadedLiabilities = (liabilitiesResult.data ||
-      []) as Liability[];
+    const loadedBankAccounts = (bankAccountsResult.data || []) as BankAccount[];
+    const loadedLiabilities = (liabilitiesResult.data || []) as Liability[];
+    const loadedIncome = (incomeResult.data || []) as IncomeRecord[];
 
     setAssets(loadedAssets);
     setBankAccounts(loadedBankAccounts);
     setLiabilities(loadedLiabilities);
+    setIncomeRecords(loadedIncome);
 
     const totalAssets =
       loadedAssets.reduce(
@@ -157,22 +179,27 @@ export default function DashboardPage() {
       .limit(1);
 
     if (!existingSnapshot || existingSnapshot.length === 0) {
-      await supabase.from("net_worth_snapshots").insert({
-        user_id: user.id,
-        net_worth: netWorth,
-        total_assets: totalAssets,
-        total_liabilities: totalLiabilities,
-      });
+      const { error: insertError } = await supabase
+        .from("net_worth_snapshots")
+        .insert({
+          user_id: user.id,
+          net_worth: netWorth,
+          total_assets: totalAssets,
+          total_liabilities: totalLiabilities,
+        });
+
+      if (insertError) {
+        setErrorMessage(insertError.message);
+        setLoading(false);
+        return;
+      }
     }
 
-    const { data: snapshotData, error: snapshotError } =
-      await supabase
-        .from("net_worth_snapshots")
-        .select(
-          "created_at, net_worth, total_assets, total_liabilities"
-        )
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: true });
+    const { data: snapshotData, error: snapshotError } = await supabase
+      .from("net_worth_snapshots")
+      .select("created_at, net_worth, total_assets, total_liabilities")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: true });
 
     if (snapshotError) {
       setErrorMessage(snapshotError.message);
@@ -265,7 +292,9 @@ export default function DashboardPage() {
     return (
       <main className="min-h-screen bg-[#f7f8f5] px-5 py-8">
         <div className="mx-auto max-w-7xl">
-          <p className="text-gray-600">Loading your wealth dashboard...</p>
+          <p className="text-gray-600">
+            Loading your wealth dashboard...
+          </p>
         </div>
       </main>
     );
@@ -288,6 +317,21 @@ export default function DashboardPage() {
 
   const netWorth = totalAssets - totalLiabilities;
 
+  const monthlyIncome = incomeRecords
+    .filter((income) => income.is_active)
+    .reduce((total, income) => {
+      const amount = Number(income.amount || 0);
+
+      if (income.frequency === "monthly") return total + amount;
+      if (income.frequency === "quarterly") return total + amount / 3;
+      if (income.frequency === "yearly") return total + amount / 12;
+      if (income.frequency === "weekly") return total + (amount * 52) / 12;
+
+      return total;
+    }, 0);
+
+  const annualIncome = monthlyIncome * 12;
+
   const chartData = snapshots.map((snapshot) => ({
     date: new Date(snapshot.created_at).toLocaleDateString(
       "en-IN",
@@ -301,12 +345,10 @@ export default function DashboardPage() {
 
   return (
     <main className="min-h-screen bg-[#f7f8f5]">
-
       {/* NAVIGATION */}
 
       <nav className="border-b border-gray-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
-
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-4">
           <Link
             href="/dashboard"
             className="text-2xl font-bold tracking-tight text-[#26352b]"
@@ -314,7 +356,7 @@ export default function DashboardPage() {
             Nivara
           </Link>
 
-          <div className="hidden items-center gap-6 md:flex">
+          <div className="flex flex-wrap items-center gap-5">
             <Link
               href="/dashboard"
               className="text-sm font-semibold text-[#5d8a68]"
@@ -344,35 +386,40 @@ export default function DashboardPage() {
             </Link>
 
             <Link
+              href="/income"
+              className="text-sm font-semibold text-[#5d8a68] hover:text-[#26352b]"
+            >
+              Income
+            </Link>
+
+            <Link
               href="/insights"
               className="text-sm text-gray-600 hover:text-[#26352b]"
             >
               Insights
             </Link>
+
+            <Link
+              href="/settings"
+              className="text-sm text-gray-600 hover:text-[#26352b]"
+            >
+              Settings
+            </Link>
+
+            <button
+              onClick={handleLogout}
+              className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
+            >
+              Logout
+            </button>
           </div>
-          <Link
-  href="/settings"
-  className="text-sm text-gray-600 hover:text-[#26352b]"
->
-  Settings
-</Link>
-
-          <button
-            onClick={handleLogout}
-            className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
-          >
-            Logout
-          </button>
-
         </div>
       </nav>
 
       <div className="mx-auto max-w-7xl px-5 py-8">
-
         {/* HEADER */}
 
         <div className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
-
           <div>
             <p className="text-sm font-medium text-[#5d8a68]">
               Your financial overview
@@ -387,13 +434,21 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <Link
-            href="/insights"
-            className="rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm font-semibold text-[#26352b] shadow-sm hover:bg-gray-50"
-          >
-            View Insights →
-          </Link>
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href="/income"
+              className="rounded-xl bg-[#315c3b] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#264b30]"
+            >
+              + Add Income
+            </Link>
 
+            <Link
+              href="/insights"
+              className="rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm font-semibold text-[#26352b] shadow-sm hover:bg-gray-50"
+            >
+              View Insights →
+            </Link>
+          </div>
         </div>
 
         {errorMessage && (
@@ -405,9 +460,7 @@ export default function DashboardPage() {
         {/* NET WORTH */}
 
         <section className="mt-8 rounded-3xl bg-[#315c3b] p-7 text-white shadow-sm">
-
           <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-
             <div>
               <p className="text-sm text-white/70">
                 Current Net Worth
@@ -423,7 +476,6 @@ export default function DashboardPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:flex">
-
               <Link
                 href="/assets"
                 className="rounded-xl bg-white/10 px-4 py-3 text-center text-sm font-semibold hover:bg-white/20"
@@ -445,16 +497,19 @@ export default function DashboardPage() {
                 + Liability
               </Link>
 
+              <Link
+                href="/income"
+                className="rounded-xl bg-white/10 px-4 py-3 text-center text-sm font-semibold hover:bg-white/20"
+              >
+                + Add Income
+              </Link>
             </div>
-
           </div>
-
         </section>
 
         {/* SUMMARY CARDS */}
 
-        <section className="mt-6 grid gap-5 md:grid-cols-3">
-
+        <section className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
             <p className="text-sm text-gray-500">
               Total Assets
@@ -490,11 +545,10 @@ export default function DashboardPage() {
 
             <p className="mt-2 text-2xl font-bold text-[#315c3b]">
               {totalAssets > 0
-                ? `${Math.max(
-                    0,
+                ? `${(
                     ((totalAssets - totalLiabilities) /
                       totalAssets) *
-                      100
+                    100
                   ).toFixed(1)}%`
                 : "0%"}
             </p>
@@ -504,12 +558,35 @@ export default function DashboardPage() {
             </p>
           </div>
 
+          <div className="rounded-2xl border border-[#dce8de] bg-white p-6 shadow-sm">
+            <p className="text-sm text-gray-500">
+              Monthly Income
+            </p>
+
+            <p className="mt-2 text-2xl font-bold text-[#315c3b]">
+              {formatCurrency(monthlyIncome)}
+            </p>
+
+            <p className="mt-2 text-xs text-gray-500">
+              From active recurring income sources
+            </p>
+
+            <p className="mt-3 text-sm text-gray-600">
+              Annual estimate: {formatCurrency(annualIncome)}
+            </p>
+
+            <Link
+              href="/income"
+              className="mt-3 inline-block text-sm font-semibold text-[#5d8a68] hover:underline"
+            >
+              Manage Income →
+            </Link>
+          </div>
         </section>
 
         {/* WEALTH HISTORY */}
 
         <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-xl font-bold text-[#26352b]">
@@ -530,7 +607,6 @@ export default function DashboardPage() {
           </div>
 
           <div className="mt-6 h-72">
-
             {chartData.length < 2 ? (
               <div className="flex h-full items-center justify-center rounded-xl bg-[#f7f8f5] text-center">
                 <div>
@@ -547,9 +623,7 @@ export default function DashboardPage() {
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData}>
                   <CartesianGrid strokeDasharray="3 3" />
-
                   <XAxis dataKey="date" />
-
                   <YAxis />
 
                   <Tooltip
@@ -568,21 +642,17 @@ export default function DashboardPage() {
                 </LineChart>
               </ResponsiveContainer>
             )}
-
           </div>
-
         </section>
 
         {/* QUICK ACTIONS */}
 
         <section className="mt-6">
-
           <h2 className="text-xl font-bold text-[#26352b]">
             Quick Actions
           </h2>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-
             <Link
               href="/assets"
               className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
@@ -623,28 +693,24 @@ export default function DashboardPage() {
             </Link>
 
             <Link
-              href="/insights"
-              className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+              href="/income"
+              className="rounded-2xl border border-[#dce8de] bg-[#eef5ef] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
             >
-              <p className="text-lg font-bold text-[#26352b]">
-                View Insights
+              <p className="text-lg font-bold text-[#315c3b]">
+                Add Income
               </p>
 
-              <p className="mt-2 text-sm text-gray-500">
-                Understand your wealth allocation and trends.
+              <p className="mt-2 text-sm text-gray-600">
+                Record salary, business income and other earnings.
               </p>
             </Link>
-
           </div>
-
         </section>
 
         {/* ASSETS */}
 
         <section className="mt-10">
-
           <div className="flex items-center justify-between">
-
             <div>
               <h2 className="text-xl font-bold text-[#26352b]">
                 Assets
@@ -661,11 +727,9 @@ export default function DashboardPage() {
             >
               + Add Asset
             </Link>
-
           </div>
 
           <div className="mt-4 space-y-3">
-
             {assets.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center">
                 <p className="font-medium text-gray-700">
@@ -696,7 +760,6 @@ export default function DashboardPage() {
                   </div>
 
                   <div className="flex items-center justify-between gap-5 sm:justify-end">
-
                     <p className="font-semibold text-[#26352b]">
                       {formatCurrency(Number(asset.value))}
                     </p>
@@ -714,22 +777,17 @@ export default function DashboardPage() {
                     >
                       Delete
                     </button>
-
                   </div>
                 </div>
               ))
             )}
-
           </div>
-
         </section>
 
         {/* BANK ACCOUNTS */}
 
         <section className="mt-10">
-
           <div className="flex items-center justify-between">
-
             <div>
               <h2 className="text-xl font-bold text-[#26352b]">
                 Bank Accounts
@@ -746,11 +804,9 @@ export default function DashboardPage() {
             >
               + Add Account
             </Link>
-
           </div>
 
           <div className="mt-4 space-y-3">
-
             {bankAccounts.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center">
                 <p className="font-medium text-gray-700">
@@ -781,7 +837,6 @@ export default function DashboardPage() {
                   </div>
 
                   <div className="flex items-center justify-between gap-5 sm:justify-end">
-
                     <p className="font-semibold text-[#26352b]">
                       {formatCurrency(Number(account.balance))}
                     </p>
@@ -801,22 +856,17 @@ export default function DashboardPage() {
                     >
                       Delete
                     </button>
-
                   </div>
                 </div>
               ))
             )}
-
           </div>
-
         </section>
 
         {/* LIABILITIES */}
 
         <section className="mt-10 pb-10">
-
           <div className="flex items-center justify-between">
-
             <div>
               <h2 className="text-xl font-bold text-[#26352b]">
                 Liabilities
@@ -833,11 +883,9 @@ export default function DashboardPage() {
             >
               + Add Liability
             </Link>
-
           </div>
 
           <div className="mt-4 space-y-3">
-
             {liabilities.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center">
                 <p className="font-medium text-gray-700">
@@ -868,7 +916,6 @@ export default function DashboardPage() {
                   </div>
 
                   <div className="flex items-center justify-between gap-5 sm:justify-end">
-
                     <p className="font-semibold text-[#26352b]">
                       {formatCurrency(Number(liability.value))}
                     </p>
@@ -888,16 +935,12 @@ export default function DashboardPage() {
                     >
                       Delete
                     </button>
-
                   </div>
                 </div>
               ))
             )}
-
           </div>
-
         </section>
-
       </div>
     </main>
   );
