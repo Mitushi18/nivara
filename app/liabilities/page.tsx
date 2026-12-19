@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -11,6 +12,14 @@ export default function AddLiabilityPage() {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("Personal Loan");
   const [value, setValue] = useState("");
+
+  const [emiEnabled, setEmiEnabled] = useState(false);
+  const [emiAmount, setEmiAmount] = useState("");
+  const [interestRate, setInterestRate] = useState("");
+  const [totalEmis, setTotalEmis] = useState("");
+  const [paidEmis, setPaidEmis] = useState("0");
+  const [nextEmiDate, setNextEmiDate] = useState("");
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -28,54 +37,124 @@ export default function AddLiabilityPage() {
       return;
     }
 
-    if (
-      !value ||
-      Number.isNaN(numericValue) ||
-      numericValue < 0
-    ) {
+    if (!value || !Number.isFinite(numericValue) || numericValue <= 0) {
       setError("Please enter a valid outstanding amount.");
       setLoading(false);
       return;
     }
 
-    const supabase = createClient();
+    let emiDetails = {
+      emi_enabled: false,
+      emi_amount: null as number | null,
+      annual_interest_rate: null as number | null,
+      total_emi_count: null as number | null,
+      paid_emi_count: 0,
+      next_emi_date: null as string | null,
+    };
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    if (emiEnabled) {
+      const monthlyEmi = Number(emiAmount);
+      const annualRate = Number(interestRate);
+      const total = Number(totalEmis);
+      const paid = Number(paidEmis);
 
-    if (!user) {
-      router.push("/login");
-      return;
+      if (
+        !emiAmount ||
+        !Number.isFinite(monthlyEmi) ||
+        monthlyEmi <= 0
+      ) {
+        setError("Enter a valid monthly EMI amount.");
+        setLoading(false);
+        return;
+      }
+
+      if (
+        interestRate === "" ||
+        !Number.isFinite(annualRate) ||
+        annualRate < 0 ||
+        annualRate > 100
+      ) {
+        setError("Enter a valid annual interest rate between 0 and 100.");
+        setLoading(false);
+        return;
+      }
+
+      if (
+        !totalEmis ||
+        !Number.isInteger(total) ||
+        total <= 0
+      ) {
+        setError("Enter a valid total number of EMIs.");
+        setLoading(false);
+        return;
+      }
+
+      if (
+        !Number.isInteger(paid) ||
+        paid < 0 ||
+        paid > total
+      ) {
+        setError("Paid EMIs must be between zero and total EMIs.");
+        setLoading(false);
+        return;
+      }
+
+      if (!nextEmiDate && paid < total) {
+        setError("Please enter the next EMI deduction date.");
+        setLoading(false);
+        return;
+      }
+
+      emiDetails = {
+        emi_enabled: true,
+        emi_amount: monthlyEmi,
+        annual_interest_rate: annualRate,
+        total_emi_count: total,
+        paid_emi_count: paid,
+        next_emi_date: nextEmiDate || null,
+      };
     }
 
-    const { error } = await supabase.from("liabilities").insert({
-      user_id: user.id,
-      name: name.trim(),
-      category,
-      value: numericValue,
-      currency: "INR",
-    });
+    try {
+      const supabase = createClient();
 
-    if (error) {
-      setError(error.message);
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        router.push("/login");
+        return;
+      }
+
+      const { error } = await supabase.from("liabilities").insert({
+        user_id: user.id,
+        name: name.trim(),
+        category,
+        value: numericValue,
+        currency: "INR",
+        ...emiDetails,
+      });
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      router.push("/dashboard");
+      router.refresh();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to save liability."
+      );
       setLoading(false);
-      return;
     }
-
-    router.push("/dashboard");
-    router.refresh();
   }
 
   return (
     <main className="min-h-screen bg-[#f7f8f4]">
-      {/* Navigation */}
       <nav className="border-b border-gray-200 bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
-          <Link
-            href="/"
-            className="text-2xl font-bold tracking-tight"
-          >
+          <Link href="/" className="text-2xl font-bold tracking-tight">
             Nivara<span className="text-[#5d8a68]">.</span>
           </Link>
 
@@ -88,7 +167,6 @@ export default function AddLiabilityPage() {
         </div>
       </nav>
 
-      {/* Main Content */}
       <section className="mx-auto max-w-2xl px-6 py-12">
         <div className="rounded-3xl border border-gray-200 bg-white p-8 shadow-lg">
           <p className="text-sm font-semibold uppercase tracking-widest text-red-600">
@@ -105,12 +183,8 @@ export default function AddLiabilityPage() {
           </p>
 
           <form onSubmit={handleSubmit} className="mt-8 space-y-6">
-            {/* Liability Name */}
             <div>
-              <label
-                htmlFor="name"
-                className="mb-2 block text-sm font-medium"
-              >
+              <label htmlFor="name" className="mb-2 block text-sm font-medium">
                 Liability name
               </label>
 
@@ -121,11 +195,10 @@ export default function AddLiabilityPage() {
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="e.g. HDFC Home Loan"
-                className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none transition focus:border-[#5d8a68] focus:ring-2 focus:ring-[#5d8a68]/20"
+                className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-[#5d8a68] focus:ring-2 focus:ring-[#5d8a68]/20"
               />
             </div>
 
-            {/* Category */}
             <div>
               <label
                 htmlFor="category"
@@ -138,7 +211,7 @@ export default function AddLiabilityPage() {
                 id="category"
                 value={category}
                 onChange={(event) => setCategory(event.target.value)}
-                className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 outline-none transition focus:border-[#5d8a68] focus:ring-2 focus:ring-[#5d8a68]/20"
+                className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 outline-none focus:border-[#5d8a68] focus:ring-2 focus:ring-[#5d8a68]/20"
               >
                 <option value="Home Loan">Home Loan</option>
                 <option value="Car Loan">Car Loan</option>
@@ -150,7 +223,6 @@ export default function AddLiabilityPage() {
               </select>
             </div>
 
-            {/* Outstanding Amount */}
             <div>
               <label
                 htmlFor="value"
@@ -162,13 +234,13 @@ export default function AddLiabilityPage() {
               <input
                 id="value"
                 type="number"
-                min="0"
+                min="0.01"
                 step="0.01"
                 required
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
                 placeholder="e.g. 250000"
-                className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none transition focus:border-[#5d8a68] focus:ring-2 focus:ring-[#5d8a68]/20"
+                className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-[#5d8a68] focus:ring-2 focus:ring-[#5d8a68]/20"
               />
 
               <p className="mt-2 text-xs text-gray-500">
@@ -176,14 +248,141 @@ export default function AddLiabilityPage() {
               </p>
             </div>
 
-            {/* Error */}
+            <div className="rounded-2xl border border-gray-200 p-5">
+              <label className="flex cursor-pointer items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={emiEnabled}
+                  onChange={(event) => setEmiEnabled(event.target.checked)}
+                  className="h-5 w-5 accent-[#5d8a68]"
+                />
+
+                <span className="font-semibold">
+                  Enable EMI tracking for this liability
+                </span>
+              </label>
+
+              {emiEnabled && (
+                <div className="mt-5 space-y-5">
+                  <div>
+                    <label
+                      htmlFor="emiAmount"
+                      className="mb-2 block text-sm font-medium"
+                    >
+                      Monthly EMI amount (₹)
+                    </label>
+
+                    <input
+                      id="emiAmount"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      required
+                      value={emiAmount}
+                      onChange={(event) => setEmiAmount(event.target.value)}
+                      placeholder="e.g. 15000"
+                      className="w-full rounded-xl border border-gray-300 px-4 py-3"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="interestRate"
+                      className="mb-2 block text-sm font-medium"
+                    >
+                      Annual interest rate (%)
+                    </label>
+
+                    <input
+                      id="interestRate"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.001"
+                      required
+                      value={interestRate}
+                      onChange={(event) => setInterestRate(event.target.value)}
+                      placeholder="e.g. 8.5"
+                      className="w-full rounded-xl border border-gray-300 px-4 py-3"
+                    />
+                  </div>
+
+                  <div className="grid gap-5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="totalEmis"
+                        className="mb-2 block text-sm font-medium"
+                      >
+                        Total number of EMIs
+                      </label>
+
+                      <input
+                        id="totalEmis"
+                        type="number"
+                        min="1"
+                        step="1"
+                        required
+                        value={totalEmis}
+                        onChange={(event) => setTotalEmis(event.target.value)}
+                        placeholder="e.g. 120"
+                        className="w-full rounded-xl border border-gray-300 px-4 py-3"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="paidEmis"
+                        className="mb-2 block text-sm font-medium"
+                      >
+                        EMIs already paid
+                      </label>
+
+                      <input
+                        id="paidEmis"
+                        type="number"
+                        min="0"
+                        step="1"
+                        required
+                        value={paidEmis}
+                        onChange={(event) => setPaidEmis(event.target.value)}
+                        className="w-full rounded-xl border border-gray-300 px-4 py-3"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="nextEmiDate"
+                      className="mb-2 block text-sm font-medium"
+                    >
+                      Next EMI deduction date
+                    </label>
+
+                    <input
+                      id="nextEmiDate"
+                      type="date"
+                      required={Number(paidEmis) < Number(totalEmis)}
+                      value={nextEmiDate}
+                      onChange={(event) => setNextEmiDate(event.target.value)}
+                      className="w-full rounded-xl border border-gray-300 px-4 py-3"
+                    />
+                  </div>
+
+                  <p className="text-xs leading-5 text-gray-500">
+                    Enter your current loan balance, interest rate and EMI
+                    details. Nivara will use these details for EMI tracking.
+                    Automatic bank deductions are not performed.
+                  </p>
+                </div>
+              )}
+            </div>
+
             {error && (
               <div className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
                 {error}
               </div>
             )}
 
-            {/* Save Button */}
             <button
               type="submit"
               disabled={loading}
@@ -193,7 +392,6 @@ export default function AddLiabilityPage() {
             </button>
           </form>
 
-          {/* Explanation */}
           <div className="mt-8 rounded-2xl bg-[#f7f8f4] p-5">
             <h2 className="text-sm font-semibold text-gray-900">
               Why this matters

@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import Link from "next/link";
@@ -38,8 +38,13 @@ type Liability = {
   category: string;
   value: number;
   currency: string;
+  emi_enabled: boolean;
+  emi_amount: number | null;
+  annual_interest_rate: number | null;
+  total_emi_count: number | null;
+  paid_emi_count: number;
+  next_emi_date: string | null;
 };
-
 type Snapshot = {
   created_at: string;
   net_worth: number;
@@ -70,10 +75,13 @@ export default function DashboardPage() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [liabilities, setLiabilities] = useState<Liability[]>([]);
+  const [emiHistory, setEmiHistory] = useState<any[]>([]);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [incomeRecords, setIncomeRecords] = useState<IncomeRecord[]>([]);
   const [shareHoldings, setShareHoldings] = useState<ShareHolding[]>([]);
-
+  const [financialGoals, setFinancialGoals] = useState<any[]>([]);
+  const [monthlyExpenses, setMonthlyExpenses] = useState<any[]>([]);
+  const [monthlyBudgets, setMonthlyBudgets] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -89,14 +97,29 @@ export default function DashboardPage() {
       router.push("/login");
       return;
     }
+  const now = new Date();
 
+const dashboardMonthStart =
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+
+const lastDayOfMonth = new Date(
+  now.getFullYear(),
+  now.getMonth() + 1,
+  0
+).getDate();
+
+const dashboardMonthEnd =
+  `${dashboardMonthStart.slice(0, 7)}-${String(lastDayOfMonth).padStart(2, "0")}`;
     const [
-      assetsResult,
-      bankAccountsResult,
-      liabilitiesResult,
-      incomeResult,
-      sharesResult,
-    ] = await Promise.all([
+  assetsResult,
+  bankAccountsResult,
+  liabilitiesResult,
+  incomeResult,
+  sharesResult,
+  goalsResult,
+  expensesResult,
+  budgetsResult,
+] = await Promise.all([
       supabase
         .from("assets")
         .select("*")
@@ -124,6 +147,22 @@ export default function DashboardPage() {
         .from("share_holdings")
         .select("id, company_name, symbol, quantity, current_price, average_buy_price")
         .eq("user_id", user.id),
+      supabase
+        .from("financial_goals")
+        .select("id, goal_name, target_amount, saved_amount")
+        .eq("user_id", user.id),
+      supabase
+  .from("expenses")
+  .select("id, category, amount, expense_date")
+  .eq("user_id", user.id)
+  .gte("expense_date", dashboardMonthStart)
+  .lte("expense_date", dashboardMonthEnd),
+
+supabase
+  .from("monthly_budgets")
+  .select("id, category, budget_amount, month_start")
+  .eq("user_id", user.id)
+  .eq("month_start", dashboardMonthStart),
     ]);
 
     if (assetsResult.error) {
@@ -155,13 +194,31 @@ export default function DashboardPage() {
       setLoading(false);
       return;
     }
-    
+    if (goalsResult.error) {
+  setErrorMessage(goalsResult.error.message);
+  setLoading(false);
+  return;
+}
+    if (expensesResult.error) {
+  setErrorMessage(expensesResult.error.message);
+  setLoading(false);
+  return;
+}
+
+if (budgetsResult.error) {
+  setErrorMessage(budgetsResult.error.message);
+  setLoading(false);
+  return;
+}
     const loadedAssets = (assetsResult.data || []) as Asset[];
     const loadedBankAccounts = (bankAccountsResult.data || []) as BankAccount[];
     const loadedLiabilities = (liabilitiesResult.data || []) as Liability[];
     const loadedIncome = (incomeResult.data || []) as IncomeRecord[];
     const savedShares = (sharesResult.data || []) as ShareHolding[];
-
+    const loadedGoals = goalsResult.data || [];
+	setFinancialGoals(loadedGoals);
+    setMonthlyExpenses(expensesResult.data || []);
+setMonthlyBudgets(budgetsResult.data || []);
     // Fetch the latest available price for each saved Indian stock.
     // If a price lookup fails, keep the last successfully saved price.
     const loadedShares = await Promise.all(
@@ -215,6 +272,19 @@ export default function DashboardPage() {
     setAssets(loadedAssets);
     setBankAccounts(loadedBankAccounts);
     setLiabilities(loadedLiabilities);
+    const { data: emiHistoryData, error: emiHistoryError } =
+  await supabase
+    .from("emi_payment_history")
+    .select("*")
+    .eq("user_id", user.id);
+
+if (emiHistoryError) {
+  setErrorMessage(emiHistoryError.message);
+  setLoading(false);
+  return;
+}
+
+setEmiHistory(emiHistoryData || []);
     setIncomeRecords(loadedIncome);
     setShareHoldings(loadedShares);
 
@@ -242,8 +312,24 @@ export default function DashboardPage() {
         total + Number(liability.value || 0),
       0
     );
-
     const netWorth = totalAssets - totalLiabilities;
+
+  const totalGoalTarget = financialGoals.reduce(
+    (total, goal) =>
+      total + Number(goal.target_amount || 0),
+    0
+  );
+
+  const totalGoalSaved = financialGoals.reduce(
+    (total, goal) =>
+      total + Number(goal.saved_amount || 0),
+    0
+  );
+
+  const goalCompletionPercentage =
+    totalGoalTarget > 0
+      ? Math.min(100, (totalGoalSaved / totalGoalTarget) * 100)
+      : 0;
 
     const today = new Date();
 
@@ -370,6 +456,148 @@ export default function DashboardPage() {
     loadDashboard();
   };
 
+const handleMarkEmiPaid = async (liability: Liability) => {
+  if (!liability.emi_enabled || !liability.emi_amount) return;
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    router.push("/login");
+    return;
+  }
+
+  const remainingEmis =
+    Number(liability.total_emi_count || 0) -
+    Number(liability.paid_emi_count || 0);
+
+  if (remainingEmis <= 0) {
+    alert("All EMIs have already been paid.");
+    return;
+  }
+
+  const confirmed = window.confirm(
+    `Confirm that you have paid the EMI of ${formatCurrency(
+      Number(liability.emi_amount)
+    )} for ${liability.name}?`
+  );
+
+  if (!confirmed) return;
+
+  const balance = Number(liability.value);
+  const monthlyRate =
+    Number(liability.annual_interest_rate || 0) / 1200;
+
+  const interestAmount = balance * monthlyRate;
+
+  const principalAmount = Math.min(
+    balance,
+    Math.max(0, Number(liability.emi_amount) - interestAmount)
+  );
+
+  if (principalAmount <= 0 && balance > 0) {
+    alert(
+      "This EMI does not cover the monthly interest. Please review the EMI amount and interest rate."
+    );
+    return;
+  }
+
+  const newBalance = Number(
+    Math.max(0, balance - principalAmount).toFixed(2)
+  );
+
+  const newPaidCount =
+    Number(liability.paid_emi_count || 0) + 1;
+
+  const allPaid =
+    newPaidCount >= Number(liability.total_emi_count);
+
+  let newNextDate: string | null = null;
+
+  if (!allPaid && liability.next_emi_date) {
+    const date = new Date(
+      `${liability.next_emi_date}T12:00:00`
+    );
+
+    date.setMonth(date.getMonth() + 1);
+
+    newNextDate = [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0"),
+    ].join("-");
+  }
+
+  // Use the user's local calendar date.
+  const today = new Date();
+
+  const paymentDate = [
+    today.getFullYear(),
+    String(today.getMonth() + 1).padStart(2, "0"),
+    String(today.getDate()).padStart(2, "0"),
+  ].join("-");
+
+  const roundedInterest = Number(interestAmount.toFixed(2));
+  const roundedPrincipal = Number(principalAmount.toFixed(2));
+
+  // First save the payment history.
+  const { data: historyEntry, error: historyError } =
+    await supabase
+      .from("emi_payment_history")
+      .insert({
+        user_id: user.id,
+        liability_id: liability.id,
+        emi_number: newPaidCount,
+        payment_date: paymentDate,
+        emi_amount: Number(liability.emi_amount),
+        principal_amount: roundedPrincipal,
+        interest_amount: roundedInterest,
+        outstanding_balance: newBalance,
+      })
+      .select("id")
+      .single();
+
+  if (historyError) {
+    alert("Could not save EMI payment history: " + historyError.message);
+    return;
+  }
+
+  // Update the outstanding loan balance.
+  const { error: updateError } = await supabase
+    .from("liabilities")
+    .update({
+      value: newBalance,
+      paid_emi_count: newPaidCount,
+      next_emi_date: newNextDate,
+    })
+    .eq("id", liability.id)
+    .eq("user_id", user.id);
+
+  if (updateError) {
+    // Remove the history entry if the balance update fails.
+    await supabase
+      .from("emi_payment_history")
+      .delete()
+      .eq("id", historyEntry.id)
+      .eq("user_id", user.id);
+
+    alert("Could not update loan balance: " + updateError.message);
+    return;
+  }
+
+  alert(
+    `EMI recorded successfully!\n\n` +
+    `EMI Number: ${newPaidCount}\n` +
+    `Payment Date: ${paymentDate}\n` +
+    `Principal Paid: ${formatCurrency(roundedPrincipal)}\n` +
+    `Interest Paid: ${formatCurrency(roundedInterest)}\n` +
+    `New Outstanding Balance: ${formatCurrency(newBalance)}`
+  );
+
+  await loadDashboard();
+};
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
     router.push("/login");
@@ -445,9 +673,133 @@ export default function DashboardPage() {
       total + Number(liability.value || 0),
     0
   );
+  const totalPrincipalRepaid = emiHistory.reduce(
+  (total, payment) =>
+    total + Number(payment.principal_amount || 0),
+  0
+);
+
+const totalInterestPaid = emiHistory.reduce(
+  (total, payment) =>
+    total + Number(payment.interest_amount || 0),
+  0
+);
+
+const totalEmiPaid = emiHistory.reduce(
+  (total, payment) =>
+    total + Number(payment.emi_amount || 0),
+  0
+);
+
+const totalOutstandingLoans = liabilities
+  .filter((liability) => liability.emi_enabled)
+  .reduce(
+    (total, liability) =>
+      total + Number(liability.value || 0),
+    0
+  );
+  const loanForecasts = liabilities
+  .filter(
+    (liability) =>
+      liability.emi_enabled &&
+      Number(liability.emi_amount || 0) > 0
+  )
+  .map((liability) => {
+    const balance = Number(liability.value || 0);
+    const emi = Number(liability.emi_amount || 0);
+    const annualRate = Number(
+      liability.annual_interest_rate || 0
+    );
+    const monthlyRate = annualRate / 12 / 100;
+
+    let remainingBalance = balance;
+    let remainingEmis = 0;
+    let futureInterest = 0;
+
+    while (
+      remainingBalance > 0.01 &&
+      remainingEmis < 1200
+    ) {
+      const interest = remainingBalance * monthlyRate;
+      const principal = emi - interest;
+
+      if (principal <= 0) {
+        remainingEmis = -1;
+        break;
+      }
+
+      const actualPrincipal = Math.min(
+        principal,
+        remainingBalance
+      );
+
+      futureInterest += interest;
+      remainingBalance -= actualPrincipal;
+      remainingEmis += 1;
+    }
+
+    const closureDate = new Date();
+    if (remainingEmis > 0) {
+      closureDate.setMonth(
+        closureDate.getMonth() + remainingEmis
+      );
+    }
+
+    return {
+      id: liability.id,
+      name: liability.name,
+      remainingEmis,
+      futureInterest,
+      closureDate:
+        remainingEmis > 0 ? closureDate : null,
+    };
+  });
+  // Reminders include overdue EMIs and EMIs due within the next 7 days.
+  const todayForEmi = new Date();
+  todayForEmi.setHours(0, 0, 0, 0);
+
+  const upcomingEmiReminders = liabilities
+    .filter((liability) => {
+      if (
+        !liability.emi_enabled ||
+        !liability.next_emi_date ||
+        Number(liability.value) <= 0 ||
+        Number(liability.emi_amount || 0) <= 0
+      ) {
+        return false;
+      }
+
+      const emiDate = new Date(`${liability.next_emi_date}T00:00:00`);
+      const daysUntilEmi = Math.ceil(
+        (emiDate.getTime() - todayForEmi.getTime()) / (1000 * 60 * 60 * 24)
+      );
+
+      return daysUntilEmi <= 7;
+    })
+    .sort(
+      (a, b) =>
+        new Date(a.next_emi_date || "").getTime() -
+        new Date(b.next_emi_date || "").getTime()
+    );
 
   const netWorth = totalAssets - totalLiabilities;
 
+  const totalGoalTarget = financialGoals.reduce(
+    (total, goal) =>
+      total + Number(goal.target_amount || 0),
+    0
+  );
+
+  const totalGoalSaved = financialGoals.reduce(
+    (total, goal) =>
+      total + Number(goal.saved_amount || 0),
+    0
+  );
+
+  const goalCompletionPercentage =
+    totalGoalTarget > 0
+      ? Math.min(100, (totalGoalSaved / totalGoalTarget) * 100)
+      : 0;
   const monthlyIncome = incomeRecords
     .filter((income) => income.is_active)
     .reduce((total, income) => {
@@ -462,7 +814,101 @@ export default function DashboardPage() {
     }, 0);
 
   const annualIncome = monthlyIncome * 12;
+  const monthlyExpenseTotal = monthlyExpenses.reduce(
+  (total, expense) =>
+    total + Number(expense.amount || 0),
+  0
+);
 
+const monthlySavings = monthlyIncome - monthlyExpenseTotal;
+
+const savingsRate =
+  monthlyIncome > 0
+    ? (monthlySavings / monthlyIncome) * 100
+    : 0;
+
+const totalMonthlyBudget = monthlyBudgets.reduce(
+  (total, budget) =>
+    total + Number(budget.budget_amount || 0),
+  0
+);
+
+const budgetUtilisation =
+  totalMonthlyBudget > 0
+    ? (monthlyExpenseTotal / totalMonthlyBudget) * 100
+    : 0;
+
+const overBudgetCategories = monthlyBudgets.filter((budget) => {
+  const categorySpent = monthlyExpenses
+    .filter((expense) => expense.category === budget.category)
+    .reduce(
+      (total, expense) =>
+        total + Number(expense.amount || 0),
+      0
+    );
+
+  return categorySpent > Number(budget.budget_amount || 0);
+}).length;
+    // FINANCIAL HEALTH SCORE
+
+  const totalBankBalance = bankAccounts.reduce(
+    (total, account) =>
+      total + Number(account.balance || 0),
+    0
+  );
+
+  const debtRatio =
+    totalAssets > 0
+      ? totalLiabilities / totalAssets
+      : totalLiabilities > 0
+        ? 1
+        : 0;
+
+  const debtScore = Math.max(
+    0,
+    30 * (1 - Math.min(debtRatio, 1))
+  );
+
+ const emergencyFundMonths =
+  monthlyExpenseTotal > 0
+    ? totalBankBalance / monthlyExpenseTotal
+    : monthlyIncome > 0
+      ? totalBankBalance / monthlyIncome
+      : 0;
+
+  const emergencyFundScore = Math.min(
+    30,
+    (emergencyFundMonths / 6) * 30
+  );
+
+  const netWorthScore =
+    totalAssets > 0 && netWorth > 0
+      ? (netWorth / totalAssets) * 20
+      : 0;
+
+  const goalProgressScore =
+    totalGoalTarget > 0
+      ? Math.min(
+          20,
+          (totalGoalSaved / totalGoalTarget) * 20
+        )
+      : 0;
+
+  const financialHealthScore = Math.round(
+    debtScore +
+      emergencyFundScore +
+      netWorthScore +
+      goalProgressScore
+  );
+
+  const healthScoreLabel =
+    financialHealthScore >= 80
+      ? "Excellent"
+      : financialHealthScore >= 60
+        ? "Good"
+        : financialHealthScore >= 40
+          ? "Fair"
+          : "Needs Improvement";
   const chartData = snapshots.map((snapshot) => ({
     date: new Date(snapshot.created_at).toLocaleDateString(
       "en-IN",
@@ -584,7 +1030,7 @@ export default function DashboardPage() {
               href="/insights"
               className="rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm font-semibold text-[#26352b] shadow-sm hover:bg-gray-50"
             >
-              View Insights →
+              View Insights â†’
             </Link>
           </div>
         </div>
@@ -594,7 +1040,66 @@ export default function DashboardPage() {
             {errorMessage}
           </div>
         )}
+	{/* UPCOMING EMI REMINDERS */}
+{upcomingEmiReminders.length > 0 && (
+  <section className="mt-8 rounded-2xl border border-orange-200 bg-orange-50 p-6">
+    <div className="flex items-center gap-2">
+      <span className="text-2xl">ðŸ””</span>
+      <h2 className="text-xl font-bold text-[#26352b]">
+        Upcoming EMI Reminders
+      </h2>
+    </div>
 
+    <p className="mt-1 text-sm text-gray-600">
+      EMIs overdue or due within the next 7 days.
+    </p>
+
+    <div className="mt-4 space-y-3">
+      {upcomingEmiReminders.map((liability) => {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        const emiDate = new Date(
+          `${liability.next_emi_date}T00:00:00`
+        );
+
+        const daysUntilEmi = Math.ceil(
+          (emiDate.getTime() - today.getTime()) /
+            (1000 * 60 * 60 * 24)
+        );
+
+        return (
+          <div
+            key={liability.id}
+            className="flex flex-col justify-between gap-3 rounded-xl border border-orange-100 bg-white p-4 sm:flex-row sm:items-center"
+          >
+            <div>
+              <p className="font-semibold text-[#26352b]">
+                {liability.name}
+              </p>
+              <p className="mt-1 text-sm text-gray-500">
+                Monthly EMI:{" "}
+                {formatCurrency(Number(liability.emi_amount || 0))}
+              </p>
+              <p className="mt-1 text-sm text-gray-500">
+                Due date:{" "}
+                {emiDate.toLocaleDateString("en-IN")}
+              </p>
+            </div>
+
+            <span className="text-sm font-bold text-orange-700">
+              {daysUntilEmi < 0
+                ? `${Math.abs(daysUntilEmi)} days overdue`
+                : daysUntilEmi === 0
+                ? "Due today"
+                : `Due in ${daysUntilEmi} days`}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  </section>
+)}
         {/* NET WORTH */}
 
         <section className="mt-8 rounded-3xl bg-[#315c3b] p-7 text-white shadow-sm">
@@ -736,7 +1241,7 @@ export default function DashboardPage() {
     href="/shares"
     className="mt-3 inline-block text-sm font-semibold text-[#5d8a68] hover:underline"
   >
-    Manage Shares →
+    Manage Shares â†’
   </Link>
 </div>
 
@@ -761,9 +1266,345 @@ export default function DashboardPage() {
               href="/income"
               className="mt-3 inline-block text-sm font-semibold text-[#5d8a68] hover:underline"
             >
-              Manage Income →
+              Manage Income â†’
             </Link>
+          
           </div>
+        </section>
+
+        {/* MONTHLY FINANCIAL OVERVIEW */}
+
+        <section className="mt-8">
+          <div className="mb-5">
+            <h2 className="text-xl font-bold text-[#26352b]">
+              Monthly Financial Overview
+            </h2>
+            <p className="mt-1 text-sm text-gray-500">
+              Your income, spending, savings and budget performance this month.
+            </p>
+          </div>
+
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+
+            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+              <p className="text-sm text-gray-500">Monthly Expenses</p>
+              <p className="mt-2 text-2xl font-bold text-red-600">
+                {formatCurrency(monthlyExpenseTotal)}
+              </p>
+              <Link href="/expenses" className="mt-3 inline-block text-sm font-semibold text-[#5d8a68] hover:underline">
+                View Expenses →
+              </Link>
+            </div>
+
+            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+              <p className="text-sm text-gray-500">Monthly Savings</p>
+              <p className={`mt-2 text-2xl font-bold ${monthlySavings >= 0 ? "text-green-700" : "text-red-600"}`}>
+                {formatCurrency(monthlySavings)}
+              </p>
+              <p className="mt-2 text-xs text-gray-500">
+                Income minus expenses
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+              <p className="text-sm text-gray-500">Savings Rate</p>
+              <p className={`mt-2 text-2xl font-bold ${savingsRate >= 20 ? "text-green-700" : "text-[#26352b]"}`}>
+                {savingsRate.toFixed(1)}%
+              </p>
+              <p className="mt-2 text-xs text-gray-500">
+                Percentage of monthly income saved
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+              <p className="text-sm text-gray-500">Budget Utilisation</p>
+              <p className={`mt-2 text-2xl font-bold ${budgetUtilisation > 100 ? "text-red-600" : "text-[#315c3b]"}`}>
+                {budgetUtilisation.toFixed(1)}%
+              </p>
+              <p className="mt-2 text-xs text-gray-500">
+                {formatCurrency(monthlyExpenseTotal)} spent of {formatCurrency(totalMonthlyBudget)}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                {overBudgetCategories} categories over budget
+              </p>
+              <Link href="/budgets" className="mt-3 inline-block text-sm font-semibold text-[#5d8a68] hover:underline">
+                Manage Budgets →
+              </Link>
+            </div>
+
+          </div>
+        </section>
+
+        {/* LOAN REPAYMENT ANALYTICS */}
+
+        {/* LOAN REPAYMENT ANALYTICS */}
+
+<section className="mt-8">
+  <div className="mb-5">
+    <h2 className="text-xl font-bold text-[#26352b]">
+      Loan Repayment Analytics
+    </h2>
+    <p className="mt-1 text-sm text-gray-500">
+      Track your loan repayments, interest and outstanding debt.
+    </p>
+  </div>
+
+  <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+      <p className="text-sm text-gray-500">Principal Repaid</p>
+      <p className="mt-2 text-2xl font-bold text-[#315c3b]">
+        {formatCurrency(totalPrincipalRepaid)}
+      </p>
+    </div>
+
+    <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+      <p className="text-sm text-gray-500">Total Interest Paid</p>
+      <p className="mt-2 text-2xl font-bold text-orange-600">
+        {formatCurrency(totalInterestPaid)}
+      </p>
+    </div>
+
+    <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+      <p className="text-sm text-gray-500">Total EMI Paid</p>
+      <p className="mt-2 text-2xl font-bold text-[#26352b]">
+        {formatCurrency(totalEmiPaid)}
+      </p>
+    </div>
+
+    <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+      <p className="text-sm text-gray-500">Outstanding Loans</p>
+      <p className="mt-2 text-2xl font-bold text-red-600">
+        {formatCurrency(totalOutstandingLoans)}
+      </p>
+    </div>
+  </div>
+
+  <div className="mt-5 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+    <h3 className="font-bold text-[#26352b]">
+      Loan-wise Repayment Progress
+    </h3>
+
+    <div className="mt-4 space-y-5">
+      {liabilities.filter((liability) => liability.emi_enabled).length === 0 ? (
+        <p className="text-sm text-gray-500">
+          No EMI-enabled loans available.
+        </p>
+      ) : (
+        liabilities
+          .filter((liability) => liability.emi_enabled)
+          .map((liability) => {
+            const payments = emiHistory.filter(
+              (payment) => payment.liability_id === liability.id
+            );
+
+            const principalPaid = payments.reduce(
+              (total, payment) =>
+                total + Number(payment.principal_amount || 0),
+              0
+            );
+
+            const originalLoan =
+              Number(liability.value || 0) + principalPaid;
+
+            const progress =
+              originalLoan > 0
+                ? Math.min(100, (principalPaid / originalLoan) * 100)
+                : 0;
+
+            return (
+              <div key={liability.id}>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <p className="font-semibold text-[#26352b]">
+                    {liability.name}
+                  </p>
+                  <p className="text-sm font-semibold text-[#315c3b]">
+                    {progress.toFixed(1)}% repaid
+                  </p>
+                </div>
+
+                <div className="mt-2 h-3 overflow-hidden rounded-full bg-gray-100">
+                  <div
+                    className="h-full rounded-full bg-[#5d8a68] transition-all"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+
+                <div className="mt-2 flex justify-between text-xs text-gray-500">
+                  <span>
+                    Principal paid: {formatCurrency(principalPaid)}
+                  </span>
+                  <span>
+                    Remaining: {formatCurrency(Number(liability.value || 0))}
+                  </span>
+                </div>
+              </div>
+            );
+          })
+      )}
+    </div>
+  </div>
+</section>
+        {/* LOAN REPAYMENT FORECAST */}
+
+<section className="mt-8">
+  <div className="mb-5">
+    <h2 className="text-xl font-bold text-[#26352b]">
+      Loan Repayment Forecast
+    </h2>
+    <p className="mt-1 text-sm text-gray-500">
+      Estimate when your loans will be fully repaid.
+    </p>
+  </div>
+
+  <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+    {loanForecasts.length === 0 ? (
+      <p className="text-sm text-gray-500">
+        No active EMI loans available for forecasting.
+      </p>
+    ) : (
+      <div className="space-y-5">
+        {loanForecasts.map((loan) => (
+          <div
+            key={loan.id}
+            className="rounded-xl border border-gray-100 p-4"
+          >
+            <h3 className="font-semibold text-[#26352b]">
+              {loan.name}
+            </h3>
+
+            {loan.remainingEmis === -1 ? (
+              <p className="mt-2 text-sm text-red-600">
+                EMI is insufficient to cover monthly interest.
+                Consider reviewing the EMI amount.
+              </p>
+            ) : loan.remainingEmis === 0 ? (
+              <p className="mt-2 text-sm font-semibold text-green-700">
+                Loan Fully Repaid!
+              </p>
+            ) : (
+              <div className="mt-3 grid gap-4 sm:grid-cols-3">
+                <div>
+                  <p className="text-xs text-gray-500">
+                    Remaining EMIs
+                  </p>
+                  <p className="mt-1 font-bold text-[#315c3b]">
+                    {loan.remainingEmis}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs text-gray-500">
+                    Estimated Future Interest
+                  </p>
+                  <p className="mt-1 font-bold text-orange-600">
+                    {formatCurrency(loan.futureInterest)}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs text-gray-500">
+                    Expected Closure
+                  </p>
+                  <p className="mt-1 font-bold text-[#26352b]">
+                    {loan.closureDate
+                      ? loan.closureDate.toLocaleDateString(
+                          "en-IN",
+                          {
+                            month: "short",
+                            year: "numeric",
+                          }
+                        )
+                      : "Not available"}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    )}
+
+    <p className="mt-5 text-xs text-gray-400">
+      Estimates assume the EMI and interest rate remain unchanged.
+      Actual lender schedules and charges may differ.
+    </p>
+  </div>
+</section>
+
+        {/* FINANCIAL HEALTH SCORE */}
+
+        <section className="mt-8 rounded-2xl border border-[#dce8de] bg-white p-6 shadow-sm">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-semibold uppercase tracking-wider text-[#5d8a68]">
+                Financial Health
+              </p>
+
+              <h2 className="mt-2 text-2xl font-bold text-[#26352b]">
+                Your Financial Health Score
+              </h2>
+
+              <p className="mt-2 text-sm text-gray-500">
+                An indicative score based on your recorded financial data.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-4">
+              <div className="flex h-28 w-28 flex-col items-center justify-center rounded-full border-8 border-[#dce8de]">
+                <span className="text-3xl font-bold text-[#315c3b]">
+                  {financialHealthScore}
+                </span>
+                <span className="text-xs text-gray-500">out of 100</span>
+              </div>
+
+              <div>
+                <p className="text-lg font-bold text-[#315c3b]">
+                  {healthScoreLabel}
+                </p>
+                <p className="text-xs text-gray-500">
+                  Financial health rating
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl bg-[#f7f8f5] p-4">
+              <p className="text-sm text-gray-500">Debt management</p>
+              <p className="mt-2 text-xl font-bold text-[#26352b]">
+                {Math.round(debtScore)} / 30
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-[#f7f8f5] p-4">
+              <p className="text-sm text-gray-500">Emergency fund</p>
+              <p className="mt-2 text-xl font-bold text-[#26352b]">
+                {Math.round(emergencyFundScore)} / 30
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                {emergencyFundMonths.toFixed(1)} months covered
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-[#f7f8f5] p-4">
+              <p className="text-sm text-gray-500">Net worth</p>
+              <p className="mt-2 text-xl font-bold text-[#26352b]">
+                {Math.round(netWorthScore)} / 20
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-[#f7f8f5] p-4">
+              <p className="text-sm text-gray-500">Goal progress</p>
+              <p className="mt-2 text-xl font-bold text-[#26352b]">
+                {Math.round(goalProgressScore)} / 20
+              </p>
+            </div>
+          </div>
+
+          <p className="mt-5 text-xs text-gray-400">
+            This is an indicative tracking score, not professional financial advice.
+            Keep your income, assets, liabilities and goals updated for a more useful result.
+          </p>
         </section>
 
         {/* WEALTH HISTORY */}
@@ -834,7 +1675,7 @@ export default function DashboardPage() {
             Quick Actions
           </h2>
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <Link
               href="/assets"
               className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
@@ -899,8 +1740,77 @@ export default function DashboardPage() {
                 Record salary, business income and other earnings.
               </p>
             </Link>
-          </div>
-        </section>
+                                    <Link
+              href="/goals"
+              className="rounded-2xl border border-[#dce8de] bg-[#eef5ef] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <p className="text-lg font-bold text-[#315c3b]">
+                Financial Goals
+              </p>
+
+              <div className="mt-4 space-y-3">
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600">Total Target</span>
+                  <span className="font-semibold text-[#26352b]">
+                    {formatCurrency(totalGoalTarget)}
+                  </span>
+                </div>
+
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600">Amount Saved</span>
+                  <span className="font-semibold text-[#315c3b]">
+                    {formatCurrency(totalGoalSaved)}
+                  </span>
+                </div>
+
+                <div className="h-2 overflow-hidden rounded-full bg-gray-200">
+                  <div
+                    className="h-full rounded-full bg-[#5d8a68]"
+                    style={{
+                      width: `${goalCompletionPercentage}%`,
+                    }}
+                  />
+                </div>
+
+                <p className="text-sm font-semibold text-[#315c3b]">
+                  {goalCompletionPercentage.toFixed(1)}% Completed
+                </p>
+              </div>
+
+              <p className="mt-3 text-xs text-gray-500">
+                View and manage your savings goals.
+              </p>
+            
+              </Link>
+
+              <Link
+                href="/expenses"
+                className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+              >
+                <p className="text-lg font-bold text-[#26352b]">
+                  Expense Tracker
+                </p>
+                <p className="mt-2 text-sm text-gray-500">
+                  Record, review and manage your monthly expenses.
+                </p>
+              </Link>
+
+              <Link
+                href="/budgets"
+                className="rounded-2xl border border-[#dce8de] bg-[#eef5ef] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+              >
+                <p className="text-lg font-bold text-[#315c3b]">
+                  Monthly Budgets
+                </p>
+                <p className="mt-2 text-sm text-gray-600">
+                  Set category-wise budgets and monitor your spending.
+                </p>
+              </Link>
+            </div>
+          </section>
+
+          {/* ASSETS */}
+
 
         {/* ASSETS */}
 
@@ -935,7 +1845,7 @@ export default function DashboardPage() {
                   href="/assets"
                   className="mt-2 inline-block text-sm font-medium text-[#5d8a68] hover:underline"
                 >
-                  Add your first asset →
+                  Add your first asset â†’
                 </Link>
               </div>
             ) : (
@@ -1012,7 +1922,7 @@ export default function DashboardPage() {
                   href="/bank-accounts"
                   className="mt-2 inline-block text-sm font-medium text-[#5d8a68] hover:underline"
                 >
-                  Add a bank account →
+                  Add a bank account â†’
                 </Link>
               </div>
             ) : (
@@ -1027,7 +1937,7 @@ export default function DashboardPage() {
                     </p>
 
                     <p className="mt-1 text-sm text-gray-500">
-                      {account.account_name} · {account.account_type}
+                      {account.account_name} Â· {account.account_type}
                     </p>
                   </div>
 
@@ -1091,52 +2001,118 @@ export default function DashboardPage() {
                   href="/liabilities"
                   className="mt-2 inline-block text-sm font-medium text-[#5d8a68] hover:underline"
                 >
-                  Add a liability →
+                  Add a liability â†’
                 </Link>
               </div>
             ) : (
-              liabilities.map((liability) => (
-                <div
-                  key={liability.id}
-                  className="flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div>
-                    <p className="font-semibold text-[#26352b]">
-                      {liability.name}
-                    </p>
+              liabilities.map((liability) => {
+  const remainingEmis = Math.max(
+    0,
+    Number(liability.total_emi_count || 0) -
+      Number(liability.paid_emi_count || 0)
+  );
 
-                    <p className="mt-1 text-sm text-gray-500">
-                      {liability.category}
-                    </p>
-                  </div>
+  return (
+    <div
+      key={liability.id}
+      className="flex flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm"
+    >
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <p className="font-semibold text-[#26352b]">
+            {liability.name}
+          </p>
 
-                  <div className="flex items-center justify-between gap-5 sm:justify-end">
-                    <p className="font-semibold text-[#26352b]">
-                      {formatCurrency(Number(liability.value))}
-                    </p>
+          <p className="mt-1 text-sm text-gray-500">
+            {liability.category}
+          </p>
+        </div>
 
-                    <Link
-                      href={`/liabilities/edit/${liability.id}`}
-                      className="text-xs font-medium text-[#5d8a68] hover:underline"
-                    >
-                      Edit
-                    </Link>
+        <div className="flex flex-wrap items-center gap-5">
+          <p className="font-semibold text-[#26352b]">
+            {formatCurrency(Number(liability.value))}
+          </p>
 
-                    <button
-                      onClick={() =>
-                        handleDeleteLiability(liability.id)
-                      }
-                      className="text-xs font-medium text-red-600 hover:underline"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+          <Link
+            href={`/liabilities/edit/${liability.id}`}
+            className="text-xs font-medium text-[#5d8a68] hover:underline"
+          >
+            Edit
+          </Link>
+
+          <button
+            onClick={() => handleDeleteLiability(liability.id)}
+            className="text-xs font-medium text-red-600 hover:underline"
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+
+      {liability.emi_enabled && (
+        <div className="rounded-xl border border-[#dce8de] bg-[#f7faf7] p-4">
+          <p className="font-semibold text-[#315c3b]">
+            EMI Tracking
+          </p>
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <div>
+              <p className="text-xs text-gray-500">Monthly EMI</p>
+              <p className="mt-1 font-semibold">
+                {formatCurrency(Number(liability.emi_amount || 0))}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs text-gray-500">EMIs Remaining</p>
+              <p className="mt-1 font-semibold">
+                {remainingEmis}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs text-gray-500">Next EMI Date</p>
+              <p className="mt-1 font-semibold">
+                {liability.next_emi_date
+                  ? new Date(
+                      `${liability.next_emi_date}T00:00:00`
+                    ).toLocaleDateString("en-IN")
+                  : "Completed"}
+              </p>
+            </div>
+          </div>
+
+         
+{remainingEmis > 0 && Number(liability.value) > 0 && (
+  <button
+    onClick={() => handleMarkEmiPaid(liability)}
+    className="mt-4 rounded-xl bg-[#315c3b] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#264b30]"
+  >
+    Mark EMI as Paid
+  </button>
+)}
+
+<Link
+  href={`/liabilities/history/${liability.id}`}
+  className="ml-3 mt-4 inline-block rounded-xl border border-[#5d8a68] px-5 py-2.5 text-sm font-semibold text-[#315c3b] hover:bg-[#f0f5ef]"
+>
+  View Payment History
+</Link>
+
+{remainingEmis === 0 && (
+  <p className="mt-3 text-sm font-semibold text-green-700">
+    All EMIs completed!
+  </p>
+)}
+</div>
+)}
+</div>
+);
+}))}
           </div>
         </section>
       </div>
     </main>
   );
 }
+
