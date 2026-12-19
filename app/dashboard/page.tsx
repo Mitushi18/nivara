@@ -153,10 +153,23 @@ const dashboardMonthEnd =
         .eq("user_id", user.id),
       supabase
   .from("expenses")
-  .select("id, category, amount, expense_date")
-  .eq("user_id", user.id)
-  .gte("expense_date", dashboardMonthStart)
-  .lte("expense_date", dashboardMonthEnd),
+.select("id, category, amount, expense_date")
+.eq("user_id", user.id)
+.gte(
+  "expense_date",
+  `${new Date(
+    new Date().getFullYear(),
+    new Date().getMonth() - 5,
+    1
+  ).getFullYear()}-${String(
+    new Date(
+      new Date().getFullYear(),
+      new Date().getMonth() - 5,
+      1
+    ).getMonth() + 1
+  ).padStart(2, "0")}-01`
+)
+.lte("expense_date", dashboardMonthEnd),
 
 supabase
   .from("monthly_budgets")
@@ -814,12 +827,20 @@ const totalOutstandingLoans = liabilities
     }, 0);
 
   const annualIncome = monthlyIncome * 12;
-  const monthlyExpenseTotal = monthlyExpenses.reduce(
+  const currentMonthKey = `${new Date().getFullYear()}-${String(
+  new Date().getMonth() + 1
+).padStart(2, "0")}`;
+
+const currentMonthExpenses = monthlyExpenses.filter(
+  (expense) =>
+    String(expense.expense_date).slice(0, 7) === currentMonthKey
+);
+
+const monthlyExpenseTotal = currentMonthExpenses.reduce(
   (total, expense) =>
     total + Number(expense.amount || 0),
   0
 );
-
 const monthlySavings = monthlyIncome - monthlyExpenseTotal;
 
 const savingsRate =
@@ -839,7 +860,7 @@ const budgetUtilisation =
     : 0;
 
 const overBudgetCategories = monthlyBudgets.filter((budget) => {
-  const categorySpent = monthlyExpenses
+  const categorySpent = currentMonthExpenses
     .filter((expense) => expense.category === budget.category)
     .reduce(
       (total, expense) =>
@@ -849,6 +870,35 @@ const overBudgetCategories = monthlyBudgets.filter((budget) => {
 
   return categorySpent > Number(budget.budget_amount || 0);
 }).length;
+const spendingTrendData = Array.from({ length: 6 }, (_, index) => {
+  const date = new Date();
+  date.setDate(1);
+  date.setMonth(date.getMonth() - (5 - index));
+
+  const monthKey = `${date.getFullYear()}-${String(
+    date.getMonth() + 1
+  ).padStart(2, "0")}`;
+
+  const monthLabel = date.toLocaleDateString("en-IN", {
+    month: "short",
+    year: "2-digit",
+  });
+
+  const total = monthlyExpenses
+    .filter(
+      (expense) =>
+        String(expense.expense_date).slice(0, 7) === monthKey
+    )
+    .reduce(
+      (sum, expense) => sum + Number(expense.amount || 0),
+      0
+    );
+
+  return {
+    month: monthLabel,
+    expenses: total,
+  };
+});
     // FINANCIAL HEALTH SCORE
 
   const totalBankBalance = bankAccounts.reduce(
@@ -1334,7 +1384,56 @@ const overBudgetCategories = monthlyBudgets.filter((budget) => {
 
           </div>
         </section>
+	{/* MONTHLY SPENDING TRENDS */}
+<section className="mt-8 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+  <div className="mb-5">
+    <h2 className="text-xl font-bold text-gray-900">
+      Monthly Spending Trends
+    </h2>
+    <p className="mt-1 text-sm text-gray-500">
+      Compare your expenses over the last six months.
+    </p>
+  </div>
 
+  <div className="h-72 w-full">
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart data={spendingTrendData}>
+        <CartesianGrid
+          strokeDasharray="3 3"
+          stroke="#e5e7eb"
+        />
+
+        <XAxis
+          dataKey="month"
+          stroke="#6b7280"
+        />
+
+        <YAxis
+          stroke="#6b7280"
+          tickFormatter={(value) =>
+            `₹${Number(value).toLocaleString("en-IN")}`
+          }
+        />
+
+        <Tooltip
+          formatter={(value) =>
+            `₹${Number(value).toLocaleString("en-IN")}`
+          }
+        />
+
+        <Line
+          type="monotone"
+          dataKey="expenses"
+          name="Expenses"
+          stroke="#5d8a68"
+          strokeWidth={3}
+          dot={{ r: 4 }}
+          activeDot={{ r: 6 }}
+        />
+      </LineChart>
+    </ResponsiveContainer>
+  </div>
+</section>
         {/* LOAN REPAYMENT ANALYTICS */}
 
         {/* LOAN REPAYMENT ANALYTICS */}
