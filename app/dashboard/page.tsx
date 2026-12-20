@@ -1916,6 +1916,18 @@ const spendingTrendData = Array.from({ length: 6 }, (_, index) => {
                   View monthly and yearly financial reports and download PDF statements.
                 </p>
               </Link>
+
+              <Link
+                href="/fire"
+                className="rounded-2xl border border-[#cbdccb] bg-[#e8f1e9] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+              >
+                <p className="text-lg font-bold text-[#315c3b]">
+                  Retirement & FIRE Calculator
+                </p>
+                <p className="mt-2 text-sm text-gray-600">
+                  Estimate your retirement corpus, required SIP and financial independence age.
+                </p>
+              </Link>
             </div>
           </section>
 
@@ -2225,4 +2237,5 @@ const spendingTrendData = Array.from({ length: 6 }, (_, index) => {
     </main>
   );
 }
+
 
