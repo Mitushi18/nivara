@@ -1940,6 +1940,18 @@ const spendingTrendData = Array.from({ length: 6 }, (_, index) => {
                   Analyse asset allocation, stock concentration, investment returns and portfolio diversification.
                 </p>
               </Link>
+		              <Link
+                href="/financial-insights"
+                className="rounded-2xl border border-[#cbdccb] bg-[#e8f1e9] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+              >
+                <p className="text-lg font-bold text-[#315c3b]">
+                  Advanced Financial Insights
+                </p>
+                <p className="mt-2 text-sm text-gray-600">
+                  Explore savings trends, income vs expenses, spending patterns,
+                  debt ratios and emergency fund health.
+                </p>
+              </Link>
             </div>
           </section>
 
