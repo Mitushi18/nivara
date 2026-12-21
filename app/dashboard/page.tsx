@@ -1928,6 +1928,18 @@ const spendingTrendData = Array.from({ length: 6 }, (_, index) => {
                   Estimate your retirement corpus, required SIP and financial independence age.
                 </p>
               </Link>
+
+              <Link
+                href="/portfolio-analytics"
+                className="rounded-2xl border border-[#cbdccb] bg-[#e8f1e9] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+              >
+                <p className="text-lg font-bold text-[#315c3b]">
+                  Portfolio Analytics
+                </p>
+                <p className="mt-2 text-sm text-gray-600">
+                  Analyse asset allocation, stock concentration, investment returns and portfolio diversification.
+                </p>
+              </Link>
             </div>
           </section>
 
@@ -2237,5 +2249,6 @@ const spendingTrendData = Array.from({ length: 6 }, (_, index) => {
     </main>
   );
 }
+
 
 
