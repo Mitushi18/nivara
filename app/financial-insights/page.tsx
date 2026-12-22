@@ -17,7 +17,7 @@ import {
   Legend,
 } from "recharts";
 import { createClient } from "@/lib/supabase/client";
-
+import SubscriptionGate from "@/components/SubscriptionGate";
 type Income = {
   id: string;
   source_name: string;
@@ -96,7 +96,7 @@ function getMonthlyIncome(income: Income[], monthKey: string) {
   }, 0);
 }
 
-export default function FinancialInsightsPage() {
+function FinancialInsightsContent() {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
 
@@ -785,5 +785,13 @@ function EmptyMessage() {
     <div className="flex min-h-48 items-center justify-center text-center text-sm text-[#829082]">
       No data available yet. Add your records to see insights here.
     </div>
+  );
+}
+
+export default function FinancialInsightsPage() {
+  return (
+    <SubscriptionGate requiredPlan="plus">
+      <FinancialInsightsContent />
+    </SubscriptionGate>
   );
 }

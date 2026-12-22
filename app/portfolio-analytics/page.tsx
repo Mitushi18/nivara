@@ -18,7 +18,7 @@ import {
   CartesianGrid,
 } from "recharts";
 import { createClient } from "@/lib/supabase/client";
-
+import SubscriptionGate from "@/components/SubscriptionGate";
 type Asset = {
   id: string;
   name: string;
@@ -73,7 +73,7 @@ const money = (value: number) =>
 
 const percent = (value: number) => `${value.toFixed(1)}%`;
 
-export default function PortfolioAnalyticsPage() {
+function PortfolioAnalyticsContent() {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
 
@@ -717,5 +717,12 @@ function EmptyMessage() {
     <div className="flex min-h-48 items-center justify-center text-center text-sm text-[#829082]">
       No data available yet. Add your records to see analytics here.
     </div>
+  );
+}
+export default function PortfolioAnalyticsPage() {
+  return (
+    <SubscriptionGate requiredPlan="plus">
+      <PortfolioAnalyticsContent />
+    </SubscriptionGate>
   );
 }

@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-
+import SubscriptionGate from "@/components/SubscriptionGate";
 const inr = (value: number) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -76,7 +76,7 @@ function localDateString(date: Date) {
   return `${year}-${month}-${day}`;
 }
 
-export default function FirePage() {
+function FireContent() {
   const [supabase] = useState(() => createClient());
 
   const [age, setAge] = useState("30");
@@ -665,4 +665,10 @@ simulatedCorpus =
     </main>
   );
 }
-
+export default function FirePage() {
+  return (
+    <SubscriptionGate requiredPlan="pro">
+      <FireContent />
+    </SubscriptionGate>
+  );
+}
