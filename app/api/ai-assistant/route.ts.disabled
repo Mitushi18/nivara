@@ -1,0 +1,128 @@
+
+import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { createServerClient } from "@supabase/ssr";
+import OpenAI from "openai";
+
+export const runtime = "nodejs";
+
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY,
+});
+
+export async function POST(request: Request) {
+  try {
+    if (!process.env.OPENAI_API_KEY) {
+      return NextResponse.json(
+        { error: "AI service is not configured." },
+        { status: 500 }
+      );
+    }
+
+    const cookieStore = await cookies();
+
+    const supabase = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+      {
+        cookies: {
+          getAll() {
+            return cookieStore.getAll();
+          },
+          setAll(cookiesToSet) {
+            try {
+              cookiesToSet.forEach(({ name, value, options }) => {
+                cookieStore.set(name, value, options);
+              });
+            } catch {
+              // Cookie updates may not be available in every route context.
+            }
+          },
+        },
+      }
+    );
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: "Please log in to use the AI Wealth Assistant." },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json();
+    const messages = body.messages;
+
+    if (
+      !Array.isArray(messages) ||
+      messages.length === 0 ||
+      messages.length > 12
+    ) {
+      return NextResponse.json(
+        { error: "Please provide a valid conversation." },
+        { status: 400 }
+      );
+    }
+
+    const validMessages = messages.every(
+      (message) =>
+        message &&
+        ["user", "assistant"].includes(message.role) &&
+        typeof message.content === "string" &&
+        message.content.trim().length > 0 &&
+        message.content.length <= 4000
+    );
+
+    if (!validMessages) {
+      return NextResponse.json(
+        { error: "Invalid message format." },
+        { status: 400 }
+      );
+    }
+
+    const response = await openai.responses.create({
+      model: "gpt-6.2-sol",
+      instructions: `
+        You are Nivara AI Wealth Assistant, a helpful financial
+        education and personal finance assistant.
+
+        Help users understand budgeting, savings, income,
+        expenses, debt, EMIs, investments and financial goals.
+
+        Give clear, practical and responsible explanations.
+        Use Indian Rupees (INR) when discussing Indian finances.
+        Never invent the user's financial information.
+        Never claim to have accessed financial records unless
+        that information has actually been provided.
+        Do not guarantee investment returns.
+        Do not recommend specific investments as guaranteed winners.
+        Explain risks and uncertainty.
+        Remind users that your responses are educational,
+        not personalised professional financial advice.
+      `,
+      input: messages.map((message: {
+        role: "user" | "assistant";
+        content: string;
+      }) => ({
+        role: message.role,
+        content: message.content,
+      })),
+      max_output_tokens: 800,
+    });
+
+    return NextResponse.json({
+      reply: response.output_text,
+    });
+  } catch (error) {
+    console.error("AI Assistant API error:", error);
+
+    return NextResponse.json(
+      { error: "Unable to generate a response. Please try again." },
+      { status: 500 }
+    );
+  }
+}
