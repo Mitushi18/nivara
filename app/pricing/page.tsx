@@ -7,6 +7,35 @@ import { useRouter } from "next/navigation";
 import { PRICING } from "@/lib/config/pricing";
 import { createClient } from "@/lib/supabase/client";
 
+type PaidPlan = "plus" | "pro";
+
+type CheckoutResponse = {
+  razorpay_payment_id: string;
+  razorpay_subscription_id: string;
+  razorpay_signature: string;
+};
+
+type CheckoutOptions = {
+  key: string;
+  subscription_id: string;
+  name: string;
+  description: string;
+  handler: (response: CheckoutResponse) => void;
+  prefill?: { email?: string };
+  theme?: { color: string };
+  modal?: { ondismiss: () => void };
+};
+
+type CheckoutInstance = {
+  open: () => void;
+};
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: CheckoutOptions) => CheckoutInstance;
+  }
+}
+
 const plans = [
   {
     key: "free",
@@ -52,6 +81,7 @@ export default function PricingPage() {
   const router = useRouter();
 
   const [loading, setLoading] = useState(false);
+  const [loadingPlan, setLoadingPlan] = useState<PaidPlan | null>(null);
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -75,9 +105,7 @@ export default function PricingPage() {
 
       const response = await fetch("/api/subscription/trial", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
       });
 
       const result = await response.json();
@@ -90,15 +118,129 @@ export default function PricingPage() {
       }
 
       setMessage("Your 7-day Pro trial has started successfully!");
-
       router.push("/dashboard");
       router.refresh();
     } catch {
-      setErrorMessage(
-        "Something went wrong. Please try again."
-      );
+      setErrorMessage("Something went wrong. Please try again.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handlePurchase(plan: PaidPlan) {
+    setLoading(true);
+    setLoadingPlan(plan);
+    setMessage("");
+    setErrorMessage("");
+
+    try {
+      const supabase = createClient();
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        router.push("/login");
+        return;
+      }
+
+      // Load Razorpay Checkout.
+      if (!window.Razorpay) {
+        await new Promise<void>((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = "https://checkout.razorpay.com/v1/checkout.js";
+          script.onload = () => resolve();
+          script.onerror = () =>
+            reject(new Error("Unable to load payment checkout."));
+          document.body.appendChild(script);
+        });
+      }
+
+      if (!window.Razorpay) {
+        throw new Error("Payment checkout is unavailable.");
+      }
+
+      // Create subscription securely on our server.
+      const createResponse = await fetch("/api/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan }),
+      });
+
+      const subscriptionData = await createResponse.json();
+
+      if (!createResponse.ok) {
+        throw new Error(
+          subscriptionData.error || "Unable to create subscription."
+        );
+      }
+
+      const checkout = new window.Razorpay({
+        key: subscriptionData.keyId,
+        subscription_id: subscriptionData.subscriptionId,
+        name: "Nivara",
+        description:
+          plan === "plus" ? "Nivara Plus Monthly" : "Nivara Pro Monthly",
+        prefill: {
+          email: user.email || "",
+        },
+        theme: {
+          color: "#315c3b",
+        },
+        modal: {
+          ondismiss: () => {
+            setLoading(false);
+            setLoadingPlan(null);
+          },
+        },
+        handler: async (checkoutResponse) => {
+          try {
+            const verifyResponse = await fetch(
+              "/api/payments/verify",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(checkoutResponse),
+              }
+            );
+
+            const verification = await verifyResponse.json();
+
+            if (!verifyResponse.ok) {
+              throw new Error(
+                verification.error || "Payment verification failed."
+              );
+            }
+
+            setMessage(
+              "Payment details verified. Your subscription activation is being confirmed."
+            );
+
+            router.refresh();
+          } catch (error) {
+            setErrorMessage(
+              error instanceof Error
+                ? error.message
+                : "Unable to verify payment."
+            );
+          } finally {
+            setLoading(false);
+            setLoadingPlan(null);
+          }
+        },
+      });
+
+      checkout.open();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to start checkout."
+      );
+      setLoading(false);
+      setLoadingPlan(null);
     }
   }
 
@@ -170,7 +312,6 @@ export default function PricingPage() {
                   <span className="text-4xl font-bold text-[#24452d]">
                     ₹{details.price}
                   </span>
-
                   <span className="text-sm text-gray-500">
                     {" "}/ month
                   </span>
@@ -196,18 +337,7 @@ export default function PricingPage() {
                   ))}
                 </ul>
 
-                {plan.key === "pro" ? (
-                  <button
-                    type="button"
-                    onClick={handleStartTrial}
-                    disabled={loading}
-                    className="mt-8 block w-full rounded-xl bg-[#315c3b] px-5 py-3 text-center font-semibold text-white transition hover:bg-[#24452d] disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {loading
-                      ? "Activating Trial..."
-                      : "Start 7-Day Pro Trial"}
-                  </button>
-                ) : plan.key === "free" ? (
+                {plan.key === "free" ? (
                   <Link
                     href="/signup"
                     className="mt-8 block rounded-xl bg-[#315c3b] px-5 py-3 text-center font-semibold text-white transition hover:bg-[#24452d]"
@@ -215,13 +345,31 @@ export default function PricingPage() {
                     Get Started Free
                   </Link>
                 ) : (
-                  <button
-                    type="button"
-                    disabled
-                    className="mt-8 block w-full cursor-not-allowed rounded-xl border border-[#cbdccb] px-5 py-3 text-center font-semibold text-gray-500"
-                  >
-                    Coming Soon
-                  </button>
+                  <>
+                    {plan.key === "pro" && (
+                      <button
+                        type="button"
+                        onClick={handleStartTrial}
+                        disabled={loading}
+                        className="mt-8 block w-full rounded-xl border border-[#315c3b] px-5 py-3 text-center font-semibold text-[#315c3b] transition hover:bg-[#e4eee4] disabled:opacity-60"
+                      >
+                        {loading ? "Please wait..." : "Start 7-Day Pro Trial"}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePurchase(plan.key as PaidPlan)
+                      }
+                      disabled={loading}
+                      className={`${plan.key === "pro" ? "mt-3" : "mt-8"} block w-full rounded-xl bg-[#315c3b] px-5 py-3 text-center font-semibold text-white transition hover:bg-[#24452d] disabled:cursor-not-allowed disabled:opacity-60`}
+                    >
+                      {loadingPlan === plan.key
+                        ? "Connecting to Razorpay..."
+                        : `Subscribe to ${details.name}`}
+                    </button>
+                  </>
                 )}
               </section>
             );
@@ -229,7 +377,7 @@ export default function PricingPage() {
         </div>
 
         <p className="mt-10 text-center text-xs text-gray-500">
-          Plus and Pro paid subscriptions are not yet available.
+          Paid subscriptions renew monthly until cancelled.
           The Pro trial is free for 7 days and does not require
           payment details.
         </p>

@@ -34,8 +34,8 @@ export async function GET() {
     const { data: subscription, error } = await supabase
       .from("user_subscriptions")
       .select(
-        "plan, status, trial_start, trial_end, current_period_start, current_period_end"
-      )
+  "plan, status, trial_start, trial_end, current_period_start, current_period_end, cancel_at_period_end"
+)
       .eq("user_id", user.id)
       .maybeSingle();
 
@@ -49,14 +49,15 @@ export async function GET() {
     }
 
     return NextResponse.json({
-      subscription: subscription ?? {
-        plan: "free",
-        status: "active",
-        trial_start: null,
-        trial_end: null,
-        current_period_start: null,
-        current_period_end: null,
-      },
+     subscription: subscription ?? {
+  plan: "free",
+  status: "active",
+  trial_start: null,
+  trial_end: null,
+  current_period_start: null,
+  current_period_end: null,
+  cancel_at_period_end: false,
+},
     });
   } catch (error) {
     console.error("Subscription API error:", error);
