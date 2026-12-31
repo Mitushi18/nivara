@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -11,13 +12,16 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     setLoading(true);
     setError("");
+    setMessage("");
 
     const supabase = createClient();
 
@@ -36,13 +40,41 @@ export default function LoginPage() {
     router.refresh();
   }
 
+  async function handleForgotPassword() {
+    setError("");
+    setMessage("");
+
+    if (!email.trim()) {
+      setError("Please enter your email address first.");
+      return;
+    }
+
+    setResetLoading(true);
+
+    const supabase = createClient();
+
+    const { error } = await supabase.auth.resetPasswordForEmail(
+      email.trim(),
+      {
+        redirectTo: "https://nivaratracker.in/reset-password",
+      }
+    );
+
+    if (error) {
+      setError(error.message);
+    } else {
+      setMessage(
+        "If an account exists with this email, a password reset link will be sent. Please check your inbox."
+      );
+    }
+
+    setResetLoading(false);
+  }
+
   return (
     <main className="min-h-screen bg-[#f7f8f4]">
       <nav className="mx-auto flex max-w-7xl items-center justify-between px-6 py-6">
-        <Link
-          href="/"
-          className="text-2xl font-bold tracking-tight"
-        >
+        <Link href="/" className="text-2xl font-bold tracking-tight">
           Nivara<span className="text-[#5d8a68]">.</span>
         </Link>
 
@@ -92,12 +124,23 @@ export default function LoginPage() {
               </div>
 
               <div>
-                <label
-                  htmlFor="password"
-                  className="mb-2 block text-sm font-medium"
-                >
-                  Password
-                </label>
+                <div className="mb-2 flex items-center justify-between">
+                  <label
+                    htmlFor="password"
+                    className="block text-sm font-medium"
+                  >
+                    Password
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    disabled={resetLoading}
+                    className="text-sm font-medium text-[#45664d] hover:underline disabled:opacity-60"
+                  >
+                    {resetLoading ? "Sending..." : "Forgot password?"}
+                  </button>
+                </div>
 
                 <input
                   id="password"
@@ -113,6 +156,12 @@ export default function LoginPage() {
               {error && (
                 <div className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
                   {error}
+                </div>
+              )}
+
+              {message && (
+                <div className="rounded-xl bg-green-50 px-4 py-3 text-sm text-green-800">
+                  {message}
                 </div>
               )}
 
