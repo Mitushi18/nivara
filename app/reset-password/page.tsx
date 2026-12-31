@@ -6,8 +6,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
 export default function ResetPasswordPage() {
-  const supabase = createClient();
-
+  const [supabase] = useState(() => createClient());
   const [ready, setReady] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -16,23 +15,42 @@ export default function ResetPasswordPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    let active = true;
+
     const prepareSession = async () => {
       const params = new URLSearchParams(window.location.search);
+      const tokenHash = params.get("token_hash");
+      const type = params.get("type");
       const code = params.get("code");
 
-      if (code) {
+      if (tokenHash && type === "recovery") {
+        const { error } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: "recovery",
+        });
+
+        if (error) {
+          if (active) {
+            setError("This password reset link is invalid or expired. Please request a new one.");
+          }
+          return;
+        }
+      } else if (code) {
         const { error } = await supabase.auth.exchangeCodeForSession(code);
 
         if (error) {
-          setError("This password reset link is invalid or has expired. Please request a new one.");
-          setReady(false);
+          if (active) {
+            setError("This password reset link is invalid or expired. Please request a new one.");
+          }
           return;
         }
       }
 
-      const { data } = await supabase.auth.getSession();
+      const { data, error: sessionError } = await supabase.auth.getSession();
 
-      if (data.session) {
+      if (!active) return;
+
+      if (data.session && !sessionError) {
         setReady(true);
       } else {
         setError("Your reset session could not be verified. Please request a new password reset link.");
@@ -40,7 +58,11 @@ export default function ResetPasswordPage() {
     };
 
     prepareSession();
-  }, []);
+
+    return () => {
+      active = false;
+    };
+  }, [supabase]);
 
   const handleReset = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -59,9 +81,7 @@ export default function ResetPasswordPage() {
 
     setLoading(true);
 
-    const { error } = await supabase.auth.updateUser({
-      password,
-    });
+    const { error } = await supabase.auth.updateUser({ password });
 
     setLoading(false);
 
@@ -71,6 +91,7 @@ export default function ResetPasswordPage() {
       setMessage("Your password has been updated successfully. You can now sign in with your new password.");
       setPassword("");
       setConfirmPassword("");
+      setReady(false);
     }
   };
 
@@ -82,7 +103,7 @@ export default function ResetPasswordPage() {
             NIVARA
           </Link>
           <p className="mt-3 text-sm text-gray-500">
-            A clearer picture of your financial future.
+            Your money, organised. Your future, clearer.
           </p>
         </div>
 
@@ -91,7 +112,7 @@ export default function ResetPasswordPage() {
         </h1>
 
         <p className="mt-2 mb-7 text-sm text-gray-500 text-center">
-          Choose a secure password for your Nivara account.
+          Set a new password to securely access your Nivara account.
         </p>
 
         {error && (
@@ -106,7 +127,7 @@ export default function ResetPasswordPage() {
           </div>
         )}
 
-        {ready && !message && (
+        {ready && (
           <form onSubmit={handleReset} className="space-y-5">
             <div>
               <label className="mb-2 block text-sm font-medium text-[#24372f]">
@@ -119,6 +140,7 @@ export default function ResetPasswordPage() {
                 placeholder="Enter your new password"
                 required
                 minLength={8}
+                autoComplete="new-password"
                 className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-[#527563]"
               />
             </div>
@@ -134,6 +156,7 @@ export default function ResetPasswordPage() {
                 placeholder="Re-enter your new password"
                 required
                 minLength={8}
+                autoComplete="new-password"
                 className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-[#527563]"
               />
             </div>
@@ -148,7 +171,16 @@ export default function ResetPasswordPage() {
           </form>
         )}
 
-        {!ready && error && (
+        {message && (
+          <Link
+            href="/login"
+            className="block text-center text-sm font-medium text-[#527563] hover:underline"
+          >
+            Sign in to Nivara
+          </Link>
+        )}
+
+        {!ready && !message && (
           <Link
             href="/login"
             className="block text-center text-sm font-medium text-[#527563] hover:underline"
@@ -157,12 +189,14 @@ export default function ResetPasswordPage() {
           </Link>
         )}
 
-        <p className="mt-7 text-center text-sm text-gray-500">
-          Remember your password?{" "}
-          <Link href="/login" className="font-medium text-[#527563] hover:underline">
-            Sign in
-          </Link>
-        </p>
+        {!message && (
+          <p className="mt-7 text-center text-sm text-gray-500">
+            Remember your password?{" "}
+            <Link href="/login" className="font-medium text-[#527563] hover:underline">
+              Sign in
+            </Link>
+          </p>
+        )}
       </div>
     </main>
   );
